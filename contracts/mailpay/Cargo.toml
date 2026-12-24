@@ -1,0 +1,22 @@
+[package]
+name = "mailpay"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "30"
+
+[dev-dependencies]
+soroban-sdk = { version = "30", features = ["testutils"] }
+mailpay-prover = { path = "../../prover" }
+ark-bls12-381 = "0.5"
+ark-ff = "0.5"
+base64 = "0.22"
+p256 = { version = "0.13", features = ["ecdsa"] }
+rand = "0.8"
+rsa = { version = "0.9", features = ["sha2"] }
