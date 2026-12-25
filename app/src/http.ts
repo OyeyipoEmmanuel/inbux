@@ -1,6 +1,7 @@
 /** The website: its files and its API. Everything under /practice is the practice mode. */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { accountCommand, type Approval } from "./contract.ts";
+import { readJson } from "./files.ts";
 import type { Practice } from "./practice.ts";
 import { Problem, type Cheat, type Service } from "./service.ts";
 import { Limiter, Sessions } from "./session.ts";
@@ -53,6 +54,13 @@ function approval(b: Body): Approval {
   return { authenticator_data: authenticatorData, client_data: clientData, signature, expires: BigInt(b.expires as number) };
 }
 
+/** Real transactions that the home page links to. */
+const { steps } = readJson<{ steps: { ok: boolean; step: string; transaction: string }[] }>("deployments/first-payment.json");
+const examples = {
+  paid: steps.find((s) => s.ok && s.step.includes("pays"))?.transaction,
+  refused: steps.find((s) => !s.ok)?.transaction,
+};
+
 const BOX = /^[0-9a-f]{16}$/;
 const CHEATS = ["amount", "recipient", "again"];
 
@@ -78,7 +86,7 @@ function api(world: World, origin: string, cookie: string) {
 
     switch (`${req.method} ${what}${id ? "/:id" : ""}${verb ? "/" + verb : ""}`) {
       case "GET config":
-        return { address: world.address, open: world.open, delay: world.delay };
+        return { address: world.address, open: world.open, delay: world.delay, examples };
 
       case "POST passkeys": {
         const b = await body(req);
@@ -154,27 +162,31 @@ function api(world: World, origin: string, cookie: string) {
   };
 }
 
-const SAFE = {
-  "content-security-policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+const safe = (scripts: string) => ({
+  "content-security-policy": `default-src 'self'; script-src 'self' ${scripts}; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
-};
+});
 
 export function site(real: World | undefined, practice: World, origin: string) {
-  const files = website();
+  const { files, inline } = website();
+  const headers = safe(inline);
   const realApi = real && api(real, origin, "inbux");
   const practiceApi = api(practice, origin, "practice");
 
   return createServer(async (req, res) => {
     const send = (status: number, type: string, content: string | Buffer, cache = "no-store") => {
-      res.writeHead(status, { ...SAFE, "content-type": type, "cache-control": cache });
+      res.writeHead(status, { ...headers, "content-type": type, "cache-control": cache });
       res.end(content);
     };
     const path = new URL(req.url ?? "/", "http://x").pathname;
     if (!path.startsWith("/api/")) {
       const file = files.get(path) ?? (/\.\w+$/.test(path) ? undefined : files.get("/index.html"));
       if (!file || req.method !== "GET") return send(404, "text/plain", "Not found");
-      return send(200, file.type, file.content, file.cache);
+      const small = file.gzip && /\bgzip\b/.test(String(req.headers["accept-encoding"]));
+      if (small) res.setHeader("content-encoding", "gzip");
+      res.setHeader("vary", "accept-encoding");
+      return send(200, file.type, small ? file.gzip! : file.content, file.cache);
     }
     let [status, value]: [number, object] = [404, { error: "Not found." }];
     try {

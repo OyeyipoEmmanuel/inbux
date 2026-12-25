@@ -2,7 +2,7 @@
 import { get, link, post, practice } from "../api.ts";
 import type { Page } from "../app.ts";
 import { approve, fromHex, type ToApprove } from "../passkey.ts";
-import { action, envelope, explorer, h, icons, repeat } from "../ui.ts";
+import { action, card, explorer, h, icons, repeat } from "../ui.ts";
 
 interface Request extends ToApprove {
   id: string;
@@ -48,16 +48,16 @@ export const request: Page = ({ page, id }) => {
   const cheat = (how: string, label: string) =>
     action(label, "Sending it to Stellar…", async () => {
       const c = await post<Cheated>(`/requests/${id}/cheat`, { how });
-      const envelopeProps = {
+      const changed = {
         from: r.from, to: c.changed.to ?? r.to, amount: c.changed.amount ?? r.amount,
         ...(c.refused && { forged: c.changed.amount ? "amount" as const : c.changed.to ? "to" as const : "again" as const }),
       };
-      root.querySelector(".envelope")!.replaceWith(envelope(envelopeProps));
+      root.querySelector(".pay")!.replaceWith(card(changed));
       root.querySelector("h1")!.textContent = c.refused ? "Stellar refused the cheat" : "Stellar accepted it";
       result.replaceChildren(
         h("p", {}, h("b", { class: "error" }, c.refused ? "Refused. " : "Accepted. "), c.reason),
         h("p", {}, h("a", { href: explorer(c.tx), target: "_blank", rel: "noreferrer" }, "See the refusal on Stellar")));
-      root.querySelector(".envelope")!.scrollIntoView({ block: "nearest" });
+      root.querySelector(".pay")!.scrollIntoView({ block: "nearest" });
     }, "danger");
   const result = h("div", { class: "result stack tight", "aria-live": "polite" });
 
@@ -71,7 +71,7 @@ export const request: Page = ({ page, id }) => {
       : "Sending…";
     root.replaceChildren(...[
       h("h1", { "aria-live": "polite" }, title),
-      envelope({ from: r.from, to: r.to, amount: r.amount, settled: r.status === "done" ? r.times.settled : undefined, fresh }),
+      card({ from: r.from, to: r.to, amount: r.amount, settled: r.status === "done" ? r.times.settled : undefined, fresh }),
       r.error && r.status !== "done" && h("p", { class: "error" }, r.error),
       expired && h("p", {}, "No money was moved. Send a new email to try again."),
       r.status === "waiting" && !expired && r.ready && h("div", { class: "stack tight" },

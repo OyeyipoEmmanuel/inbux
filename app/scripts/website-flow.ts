@@ -38,6 +38,7 @@ const send = () => button("Send").click();
 try {
   await page.goto(base);
   await heading("Your email is now your money account");
+  await page.waitForTimeout(2500);
   await done("home page", "1-home");
 
   await page.goto(`${base}/practice`);
@@ -126,7 +127,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 });
 
   // The real-email pages, as they are once a mailbox is connected.
-  await page.route("**/api/config", (r) => r.fulfill({ json: { address: "pay@inbux.app", open: true } }));
+  await page.route("**/api/config", (r) => r.fulfill({ json: { address: "pay@inbux.app", open: true, delay: 604800, examples: {} } }));
   await page.goto(`${base}/open`);
   await page.getByLabel("Your Gmail address").fill("not an address");
   await button("Create my passkey").click();

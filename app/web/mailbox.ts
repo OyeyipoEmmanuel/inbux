@@ -49,11 +49,12 @@ export function mailbox(address: string) {
     button.disabled = false;
   };
   refresh().catch(() => {});
-  setInterval(() => refresh().catch(() => {}), 2500);
-  return h("aside", { class: "card mailbox", "aria-label": "Practice mailbox" },
+  const timer = setInterval(() => (panel.isConnected ? refresh().catch(() => {}) : clearInterval(timer)), 2500);
+  const panel = h("aside", { class: "card mailbox", "aria-label": "Practice mailbox" },
     h("header", {}, h("h2", {}, "Practice mailbox"), h("p", { class: "small soft" }, "Stands in for Gmail. No real email is sent.")),
     h("form", { onsubmit: send },
       h("p", { class: "small" }, "From: ", from, h("br"), `To: ${address}`),
       h("label", {}, "Subject", subject), h("div", {}, button), status),
     letters);
+  return panel;
 }

@@ -30,26 +30,28 @@ export const icons = {
   done: () => icon("M4.5 12.5l5 5 10-11"),
   now: () => icon("M12 3a9 9 0 1 0 9 9"),
   later: () => icon("M12 12h.01"),
+  arrow: () => icon("M5 12h14M13 6l6 6-6 6"),
   logo: () =>
     svg("svg", { viewBox: "0 0 32 32", "aria-hidden": "true" },
-      svg("rect", { y: "4", width: "32", height: "24", rx: "5", fill: "#1b46b0" }),
-      svg("path", { d: "M5 10l11 8 11-8", fill: "none", stroke: "#fff", "stroke-width": "3", "stroke-linecap": "round", "stroke-linejoin": "round" })),
+      svg("rect", { width: "32", height: "32", rx: "9", fill: "#2447ff" }),
+      svg("path", { d: "M7.5 11.5l8.5 6.8 8.5-6.8", fill: "none", stroke: "#fff", "stroke-width": "3.2", "stroke-linecap": "round", "stroke-linejoin": "round" }),
+      svg("circle", { cx: "16", cy: "23.4", r: "2", fill: "#ffc53d" })),
 };
 
-/** The postmark that Stellar's confirmation puts over a stamp. */
-export function postmark(time: number, fresh: boolean) {
-  const text = (y: string, size: string, content: string) =>
-    svg("text", { x: "50", y, "text-anchor": "middle", "font-size": size, "font-weight": "700", fill: "currentColor", stroke: "none" }, content);
-  const date = new Date(time);
-  return svg("svg", { class: `postmark${fresh ? " fresh" : ""}`, viewBox: "0 0 170 100", fill: "none", stroke: "currentColor", "stroke-width": "2.5", "aria-hidden": "true" },
-    svg("circle", { cx: "50", cy: "50", r: "44" }), svg("circle", { cx: "50", cy: "50", r: "38", "stroke-width": "1" }),
-    text("38", "12", "STELLAR"),
-    text("55", "14", date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })),
-    text("71", "11", date.toLocaleTimeString("en-GB")),
-    ...[26, 42, 58, 74].map((y) => svg("path", { d: `M96 ${y}q9 -9 18 0t18 0t18 0t18 0` })));
-}
+const RIDGES = ["M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4", "M14 13.12c0 2.38 0 6.38-1 8.88", "M17.29 21.02c.12-.6.43-2.3.5-3.02",
+  "M2 12a10 10 0 0 1 18-6", "M2 16h.01", "M21.8 16c.2-2 .131-5.354 0-6", "M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2",
+  "M8.65 22c.21-.66.45-1.32.57-2", "M9 6.8a6 6 0 0 1 9 5.2v2"];
+/** A fingerprint whose lines can be drawn one by one. Shape from Lucide (ISC license). */
+export const fingerprint = () =>
+  svg("svg", { class: "ridges", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.4", "stroke-linecap": "round", "aria-hidden": "true" },
+    ...RIDGES.map((d) => svg("path", { d, pathLength: "1" })));
 
-export interface EnvelopeProps {
+/** Rings that spread out from one point, behind blue panels. */
+export const rings = () =>
+  svg("svg", { class: "rings", viewBox: "0 0 800 800", fill: "none", stroke: "currentColor", "aria-hidden": "true" },
+    ...Array.from({ length: 9 }, (_, i) => svg("circle", { class: "ring", cx: "400", cy: "400", r: String(70 + i * 40) })));
+
+export interface CardProps {
   from: string;
   to: string;
   amount: string;
@@ -60,15 +62,17 @@ export interface EnvelopeProps {
   /** The part a cheat changed. */
   forged?: "amount" | "to" | "again" | undefined;
 }
-export function envelope({ from, to, amount, settled, fresh = false, forged, kind = "Send" }: EnvelopeProps) {
-  return h("div", { class: "envelope" },
-    h("div", { class: "inside" },
-      h("p", { class: "from" }, "From", h("br"), from),
-      h("div", { class: `stamp${forged === "amount" ? " forged" : ""}` },
-        h("div", {}, h("span", {}, "USDC"), h("strong", { class: amount.length > 4 ? "long" : "" }, amount), h("span", {}, "Test money"))),
-      h("p", { class: "to" }, h("span", { class: "soft small" }, `${kind} to`), h("b", { class: forged === "to" ? "struck" : "" }, to)),
-      settled !== undefined && !forged && postmark(settled, fresh),
-      forged && h("div", { class: "refused fresh", role: "img", "aria-label": "Refused by Stellar" }, "Refused")));
+/** Every payment is one of these. */
+export function card({ from, to, amount, settled, fresh = false, forged, kind = "To" }: CardProps) {
+  const person = (label: string, who: string, changed = false) =>
+    h("div", { class: `person${changed ? " changed" : ""}` }, h("span", { class: "face", "aria-hidden": "true" }, who[0]!.toUpperCase()),
+      h("p", {}, h("span", {}, label), h("b", {}, who.split("@")[0]!, who.includes("@") && [h("wbr"), `@${who.split("@")[1]}`])));
+  return h("div", { class: `pay${forged ? " forged" : ""}` }, rings(),
+    h("div", { class: "pay-top" }, h("span", {}, "Test dollars"),
+      settled !== undefined && !forged && h("span", { class: `settled${fresh ? " fresh" : ""}` }, icons.done(), `On Stellar, ${new Date(settled).toLocaleTimeString("en-GB")}`)),
+    h("p", { class: `sum${forged === "amount" ? " changed" : ""}` }, amount),
+    h("div", { class: "people" }, person("From", from), h("span", { class: "way" }, icons.arrow()), person(kind, to, forged === "to")),
+    forged && h("div", { class: "stamped fresh", role: "img", "aria-label": "Refused by Stellar" }, "Refused"));
 }
 
 export const explorer = (tx: string) => `https://stellar.expert/explorer/testnet/tx/${tx}`;

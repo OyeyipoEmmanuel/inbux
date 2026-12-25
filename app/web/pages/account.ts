@@ -2,7 +2,7 @@ import { get, link, post, practice } from "../api.ts";
 import { go, type Page } from "../app.ts";
 import { compose } from "../compose.ts";
 import { approve, fromHex } from "../passkey.ts";
-import { action, h } from "../ui.ts";
+import { action, h, rings } from "../ui.ts";
 import { signInButton } from "./open.ts";
 
 interface Account {
@@ -16,8 +16,26 @@ interface Account {
 }
 const STATUS: Record<string, string> = { sending: "Sending", unconfirmed: "Checking", failed: "Did not go through" };
 
+let before: number | undefined;
+/** The balance. It counts only when it changed while the person was here. */
+function rolling(balance: string) {
+  const el = h("span", { "aria-hidden": "true" }, balance);
+  const [from, to] = [before, Number(balance.replace(/[$,]/g, ""))];
+  before = to;
+  if (from === undefined || from === to || !Number.isFinite(to) || matchMedia("(prefers-reduced-motion: reduce)").matches) return el;
+  const start = performance.now();
+  const step = (now: number) => {
+    const t = Math.min((now - start) / 600, 1);
+    el.textContent = t === 1 ? balance : `$${Math.round(from + (to - from) * (1 - (1 - t) ** 4)).toLocaleString("en-US")}`;
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+  return el;
+}
+
 export const account: Page = async ({ config, redraw }) => {
   const a = await get<Account>("/account").catch(() => undefined);
+  if (!a) before = undefined;
   if (!a) return h("div", { class: "stack narrow" }, h("h1", {}, "Sign in to see your account"), signInButton("Sign in", ""),
     h("p", { class: "small" }, h("a", { href: link("/recover") }, "I lost my passkey")));
 
@@ -46,8 +64,9 @@ export const account: Page = async ({ config, redraw }) => {
         await post("/recovery", await approve(view, "cancel recovery", fromHex(view.passkey)));
         redraw();
       }, "danger")),
-    h("h1", { class: "balance", "aria-label": `Balance ${a.balance}` }, a.balance),
-    action("Add $50 in test dollars", "Adding…", async () => { await post("/account/add"); redraw(); }, "quiet"),
+    h("section", { class: "wallet" }, rings(), h("p", {}, "Your money"),
+      h("h1", { class: "balance", "aria-label": `Balance ${a.balance}` }, rolling(a.balance)),
+      action("Add $50 in test dollars", "Adding…", async () => { await post("/account/add"); redraw(); }, "white")),
     h("section", { class: "card stack" }, h("h2", {}, "Send money"),
       h("form", { class: "send-form", onsubmit: write },
         h("label", {}, "Dollars", amount), h("label", {}, "To", to), error,

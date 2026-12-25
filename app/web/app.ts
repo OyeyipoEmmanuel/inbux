@@ -1,5 +1,5 @@
 /** Finds the page for the address and draws it. */
-import { get, practice } from "./api.ts";
+import { get, link, practice } from "./api.ts";
 import { mailbox } from "./mailbox.ts";
 import { account } from "./pages/account.ts";
 import { home } from "./pages/home.ts";
@@ -13,6 +13,8 @@ export interface Config {
   open: boolean;
   /** Seconds before a new passkey takes over. */
   delay: number;
+  /** Real transactions to show as examples. */
+  examples: { paid?: string; refused?: string };
 }
 export type Page = (o: {
   config: Config;
@@ -20,6 +22,8 @@ export type Page = (o: {
   page: AbortSignal;
   id: string;
   redraw: () => void;
+  /** Runs once the page is on the screen. */
+  shown: (then: () => void) => void;
 }) => Node | Promise<Node>;
 
 const PAGES: [RegExp, Page][] = [
@@ -31,6 +35,7 @@ const PAGES: [RegExp, Page][] = [
 ];
 
 let leave = new AbortController();
+let last = "";
 let frame: { practice: boolean; main: HTMLElement } | undefined;
 
 export function go(path: string) {
@@ -43,9 +48,11 @@ function shell(config: Config): HTMLElement {
   const main = h("div", {});
   document.querySelector("#app")!.replaceChildren(
     ...(practice() ? [h("p", { class: "notice" }, "Practice mode: the mailbox is simulated and the dollars are test money. ", h("a", { href: "/" }, "Leave"))] : []),
-    h("nav", { class: "bar" },
+    h("header", { class: "bar" },
       h("a", { class: "brand", href: practice() ? "/practice" : "/" }, icons.logo(), "Inbux"),
-      h("span", { class: "net" }, "Stellar test network")),
+      h("nav", { class: "links", "aria-label": "Sections" }, h("a", { href: "#how" }, "How it works"), h("a", { href: "#safety" }, "Safety"), h("a", { href: "#cheat" }, "Try to cheat")),
+      h("div", { class: "bar-end" }, h("a", { class: "sign", href: link("/account") }, practice() ? "Account" : "Sign in"),
+        !practice() && h("a", { class: "button", href: config.open ? "/open" : "/practice" }, config.open ? "Open account" : "Try it now"))),
     practice() ? h("main", { class: "with-mailbox" }, main, mailbox(config.address)) : h("main", {}, main));
   return main;
 }
@@ -58,11 +65,22 @@ async function draw() {
   if (page.aborted) return;
   if (frame?.practice !== practice()) frame = { practice: practice(), main: shell(config) };
   const path = location.pathname.replace(/^\/practice/, "");
+  const after: (() => void)[] = [];
   const [match, show] = PAGES.map(([p, s]) => [p.exec(path), s] as const).find(([m]) => m) ?? [];
   const content = show
-    ? await show({ config, page, id: match?.[1] ?? "", redraw: draw })
+    ? await show({ config, page, id: match?.[1] ?? "", redraw: draw, shown: (then) => after.push(then) })
     : h("div", { class: "stack" }, h("h1", {}, "There is no page here"), h("p", {}, h("a", { href: "/" }, "Go to the start")));
-  if (!page.aborted) frame.main.replaceChildren(content);
+  if (page.aborted) return;
+  const landing = path === "" || path === "/";
+  document.body.classList.toggle("landing", landing && !practice());
+  // Pages arrive once; redrawing the same page stays still.
+  if (last !== location.pathname && content instanceof HTMLElement) {
+    content.classList.add("enter");
+    setTimeout(() => content.classList.remove("enter"), 1100);
+  }
+  last = location.pathname;
+  frame.main.replaceChildren(content);
+  after.forEach((then) => then());
 }
 
 addEventListener("popstate", draw);
@@ -70,6 +88,12 @@ addEventListener("click", (e) => {
   const a = (e.target as Element).closest?.("a");
   if (!a || a.target || a.origin !== location.origin || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
   e.preventDefault();
+  if (a.hash && a.pathname === location.pathname) {
+    const target = document.getElementById(a.hash.slice(1));
+    // A pinned section moves inside its holder, so the holder marks where it starts.
+    (target?.closest(".pin-spacer") ?? target)?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    return;
+  }
   go(a.pathname);
 });
 draw().catch(() => document.querySelector("#app")!.replaceChildren(h("main", {}, h("h1", {}, "Inbux is not answering"), h("p", {}, "Please reload the page in a minute."))));

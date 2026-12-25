@@ -22,7 +22,7 @@ export const wait = (seconds: number) => (seconds >= 86400 ? `${Math.round(secon
 const FIRST = {
   open: {
     title: "First, your fingerprint",
-    text: () => "A passkey approves every payment. It uses your fingerprint, face or device PIN, and it stays on your device. Someone who gets into your Gmail still cannot spend your money.",
+    text: () => "A passkey approves every payment. It uses your fingerprint, face or device PIN, and it stays on your device. Someone who gets into your Gmail still cannot approve a payment.",
     note: "Already have an account? Go back and choose Sign in.",
   },
   recover: {
