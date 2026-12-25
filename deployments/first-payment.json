@@ -1,0 +1,41 @@
+{
+  "contract": "CCOUE6OBAFRZEGJJESBHEQCQKSS76PGW6GU2AVLNIASDSREK5O5PVNMR",
+  "simulated": "Gmail and both phones",
+  "steps": [
+    {
+      "step": "Maria opens her account",
+      "ok": true,
+      "transaction": "https://stellar.expert/explorer/testnet/tx/44ef21f04be8d0ee2ae5c56def956ef4588eb7d99423757bb2d46e32d7678b48"
+    },
+    {
+      "step": "Maria adds $50",
+      "ok": true,
+      "transaction": "https://stellar.expert/explorer/testnet/tx/28955bb633944acf02dadd2021c0f71a6b977acdbfae275f34d717612c54f4a3"
+    },
+    {
+      "step": "We change $20 to $2000",
+      "ok": false,
+      "transaction": "https://stellar.expert/explorer/testnet/tx/dbbee8fd89c88a037ca8c7aa7f3c39e48e9de4cfa7a82bce21a368ae823c173a"
+    },
+    {
+      "step": "A thief in Maria's Gmail uses their own fingerprint",
+      "ok": false,
+      "transaction": "https://stellar.expert/explorer/testnet/tx/6fb5945eccec6a4e9db2199015e5dc5659841a6cf65e7f2d2980439758b152ec"
+    },
+    {
+      "step": "Maria pays Joanne $20",
+      "ok": true,
+      "transaction": "https://stellar.expert/explorer/testnet/tx/e05f154044371d876a5971ee624bade4fb61b4301ef8d0cda61c4c88076ab4df"
+    },
+    {
+      "step": "Joanne opens her account",
+      "ok": true,
+      "transaction": "https://stellar.expert/explorer/testnet/tx/191f61f15ee6078f23c51b08a31a9b3dd06c632161991eea9723bf677d676bf4"
+    },
+    {
+      "step": "Joanne receives the $20",
+      "ok": true,
+      "transaction": "https://stellar.expert/explorer/testnet/tx/49d1fea38610d83f7381ac292fc1c0d948b6487072003f991ea7410d425542a5"
+    }
+  ]
+}

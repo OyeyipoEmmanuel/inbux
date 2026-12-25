@@ -1,0 +1,68 @@
+/** Talks to the Rust prover, which answers one JSON line per request, in order. */
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { ROOT } from "./files.ts";
+
+export interface Proven {
+  public: string[];
+  tail: string;
+  proof: { a: string; b: string; c: string };
+}
+export interface Identity {
+  address: string;
+  /** The owner's recovery code. */
+  code: string;
+  id: string;
+}
+
+function binary(): string {
+  const exe = process.platform === "win32" ? "inbux-prover.exe" : "inbux-prover";
+  const places = [process.env.INBUX_PROVER, join(ROOT, "target/release", exe), join(ROOT, "keys", exe)];
+  const found = places.find((p) => p && existsSync(p));
+  if (!found) throw new Error("Build the prover first: cargo build --release -p inbux-prover");
+  return found;
+}
+
+export class Prover {
+  private process: ChildProcess;
+  private waiting: { resolve: (v: any) => void; reject: (e: Error) => void }[] = [];
+  readonly ready: Promise<unknown>;
+
+  constructor() {
+    this.process = spawn(binary(), ["serve", join(ROOT, "keys")], { stdio: ["pipe", "pipe", "inherit"] });
+    this.ready = this.next();
+    createInterface({ input: this.process.stdout! }).on("line", (line) => {
+      const request = this.waiting.shift();
+      const answer = JSON.parse(line);
+      if (answer.error) request?.reject(new Error(answer.error));
+      else request?.resolve(answer);
+    });
+    const fail = () => this.waiting.splice(0).forEach((w) => w.reject(new Error("the prover stopped")));
+    this.process.on("exit", fail).on("error", fail);
+  }
+
+  private next<T>(): Promise<T> {
+    return new Promise((resolve, reject) => this.waiting.push({ resolve, reject }));
+  }
+  private ask<T>(request: object): Promise<T> {
+    const answer = this.next<T>();
+    this.process.stdin!.write(JSON.stringify(request) + "\n");
+    return answer;
+  }
+
+  identify(address: string, pepper: string) {
+    return this.ask<Identity>({ do: "identify", address, pepper });
+  }
+  async commit(pepper: string) {
+    return (await this.ask<{ commitment: string }>({ do: "commit", pepper })).commitment;
+  }
+  /** `secret` is the server's pepper for "pay" and the owner's recovery code for "own". */
+  prove(kind: "pay" | "own", signed: Uint8Array, secret: string) {
+    return this.ask<Proven>({ do: "prove", kind, signed: Buffer.from(signed).toString("hex"), secret });
+  }
+  close() {
+    this.process.kill();
+  }
+}
