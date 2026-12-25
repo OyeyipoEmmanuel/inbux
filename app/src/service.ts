@@ -22,6 +22,7 @@ const REASONS: Record<number, string> = {
   9: "That passkey does not belong to this account.",
   10: "The approval took too long. Please try again.",
   11: "The approval was for something else. Please try again.",
+  16: "There is nothing to cancel.",
   12: "There is not enough money in your account.",
   18: "Money cannot be sent to that address.",
 };
@@ -152,9 +153,10 @@ export class Service {
       const result = await inbux.call(r.kind, {
         email: this.email(r, proven), subject, passkey: Buffer.from(passkey.passkey),
       });
-      store.link(passkey.code, sender.address);
-      if (r.kind === "open") await this.welcome(r, sender);
-      else await this.recovering(r, id);
+      if (r.kind === "open") {
+        store.link(passkey.code, sender.address);
+        await this.welcome(r, sender);
+      } else await this.recovering(r, id, passkey.code);
       store.update(r.id, { status: "done", tx: result.hash });
       return;
     }
@@ -245,8 +247,41 @@ export class Service {
     }
   }
 
-  /** Looks up transactions whose result we did not see. */
+  private settling = false;
+  /** Runs now and then: finishes what had to wait. */
   async settle() {
+    if (this.settling) return;
+    this.settling = true;
+    try {
+      await this.settlePayments();
+      await this.settleRecoveries();
+    } finally {
+      this.settling = false;
+    }
+  }
+
+  /** Lets new passkeys take over once their waiting time has passed. Anyone could do this. */
+  private async settleRecoveries() {
+    const { inbux, prover, store, pepper, url } = this.o;
+    for (const { address, code } of store.dueRecoveries(now() - 5)) {
+      const id = Buffer.from((await prover.identify(address, pepper)).id, "hex");
+      const passkey = Buffer.from(store.passkey(code)!.passkey);
+      const waiting = await inbux.read("recovery", { id });
+      if (waiting && Buffer.from(waiting.passkey).equals(passkey)) await inbux.call("finish_recovery", { id });
+      // It may also have been cancelled, or finished without us.
+      if (await this.controls(address, passkey)) {
+        store.replacePasskeys(code, address);
+        await this.post(letter({
+          to: address, subject: "Your new passkey is ready", title: "Your new passkey is ready",
+          lines: ["It now approves your payments. The old one no longer works."], button: { text: "See my account", url: `${url}/account` },
+        }));
+      }
+      store.endRecovery(address);
+    }
+  }
+
+  /** Looks up transactions whose result we did not see. */
+  private async settlePayments() {
     const { inbux, store } = this.o;
     for (const r of store.inStatus("unconfirmed")) {
       const result = await inbux.sender.result(r.tx!, 2);
@@ -309,8 +344,9 @@ export class Service {
     const { inbux, prover, store, pepper } = this.o;
     const { id, code } = await prover.identify(address, pepper);
     const account = await inbux.read("account", { id: Buffer.from(id, "hex") });
+    const recovery = await inbux.read("recovery", { id: Buffer.from(id, "hex") });
     return {
-      address, recoveryCode: code, balance: dollars(account?.balance ?? 0n),
+      address, replacedAt: recovery ? Number(recovery.ready_at) : null, recoveryCode: code, balance: dollars(account?.balance ?? 0n),
       waiting: store.giftsFrom(address).map((g) => ({ number: g.number, to: g.recipient, amount: dollars(BigInt(g.units)) })),
       activity: store.activity(address).map((r) => ({
         id: r.id, kind: r.kind, incoming: r.recipient === address, status: r.status, amount: dollars(BigInt(r.units!)),
@@ -325,6 +361,29 @@ export class Service {
     const { id } = await this.o.prover.identify(address, this.o.pepper);
     const account = await this.o.inbux.read("account", { id: Buffer.from(id, "hex") });
     return !!account && Buffer.from(account.passkey).equals(passkey);
+  }
+
+  private async recoveryOf(address: string) {
+    const { id } = await this.o.prover.identify(address, this.o.pepper);
+    return { id: Buffer.from(id, "hex"), recovery: await this.o.inbux.read("recovery", { id: Buffer.from(id, "hex") }) };
+  }
+  /** What the current passkey signs to stop a recovery. */
+  async cancelView(address: string) {
+    const { recovery } = await this.recoveryOf(address);
+    if (!recovery) throw new Problem("There is nothing to cancel.");
+    const { passphrase, contract, site } = this.o.inbux.deployment;
+    return { passkey: hex(recovery.passkey), now: now(), credentials: this.o.store.credentialsOf(address), passphrase, contract, site };
+  }
+  async cancelRecovery(address: string, approval: Approval) {
+    const { id } = await this.recoveryOf(address);
+    try {
+      const { hash } = await this.o.inbux.call("cancel_recovery", { id, approval });
+      this.o.store.endRecovery(address);
+      return { tx: hash };
+    } catch (e) {
+      if (!(e instanceof Refused)) console.error(e);
+      throw new Problem(this.explain(e));
+    }
   }
 
   async addTestDollars(address: string) {
@@ -379,12 +438,13 @@ export class Service {
     ], { text: "Open Inbux", url });
   }
 
-  private async recovering(r: Request, id: Buffer) {
+  private async recovering(r: Request, id: Buffer, code: string) {
     const recovery = await this.o.inbux.read("recovery", { id });
+    this.o.store.addRecovery(r.sender, code, Number(recovery.ready_at));
     await this.reply(r, "A new passkey was requested", [
       `It takes over on ${new Date(Number(recovery.ready_at) * 1000).toUTCString()}.`,
-      "If this was not you, cancel it with your current passkey before then.",
-    ], { text: "Open Inbux", url: this.o.url });
+      "If this was not you, sign in with your current passkey and cancel it before then. Someone else may be in your Gmail, so change its password too.",
+    ], { text: "See my account", url: `${this.o.url}/account` });
   }
 
   private explain(e: unknown): string {

@@ -17,6 +17,11 @@ enum Request {
         address: String,
         pepper: String,
     },
+    /// The account id of someone who has their recovery code. Needs no server secret.
+    Account {
+        address: String,
+        code: String,
+    },
     Commit {
         pepper: String,
     },
@@ -68,6 +73,10 @@ fn answer(keys: &[proving::Key], line: &str) -> Result<Value, String> {
             Ok(
                 json!({ "address": address, "code": to_hex(&code), "id": to_hex(&identity::id(&config, code, &address)) }),
             )
+        }
+        Request::Account { address, code } => {
+            let address = identity::normalize(&address).ok_or("not a Gmail address")?;
+            Ok(json!({ "address": address, "id": to_hex(&identity::id(&config, field(&code)?, &address)) }))
         }
         Request::Prove { kind, signed, secret } => {
             let i = KINDS.iter().position(|k| k.1 == kind).ok_or("unknown kind")?;

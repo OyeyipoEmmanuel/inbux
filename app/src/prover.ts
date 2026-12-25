@@ -55,6 +55,10 @@ export class Prover {
   identify(address: string, pepper: string) {
     return this.ask<Identity>({ do: "identify", address, pepper });
   }
+  /** The account id, from the owner's recovery code. */
+  account(address: string, code: string) {
+    return this.ask<{ address: string; id: string }>({ do: "account", address, code });
+  }
   async commit(pepper: string) {
     return (await this.ask<{ commitment: string }>({ do: "commit", pepper })).commitment;
   }

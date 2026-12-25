@@ -26,7 +26,7 @@ const service = new Service({
   inbux, prover, store, pepper: secret("pepper", missing), url: "https://inbux.app", address: "pay@inbux.app",
   send: async (l) => letters.push(l), lookup: gmail.lookup,
 });
-const world = { service, store, address: "pay@inbux.app", open: true };
+const world = { service, store, address: "pay@inbux.app", open: true, delay: 0 };
 const server = site(undefined, world, "http://localhost").listen(0);
 const base = `http://localhost:${(server.address() as AddressInfo).port}/api/practice`;
 const post = async (path: string, body: object) => {

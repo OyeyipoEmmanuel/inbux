@@ -1,13 +1,15 @@
 import { get, link, post, practice } from "../api.ts";
 import { go, type Page } from "../app.ts";
 import { compose } from "../compose.ts";
-import { approve } from "../passkey.ts";
+import { approve, fromHex } from "../passkey.ts";
 import { action, h } from "../ui.ts";
 import { signInButton } from "./open.ts";
 
 interface Account {
   address: string;
   recoveryCode: string;
+  /** When another passkey takes over, in seconds. */
+  replacedAt: number | null;
   balance: string;
   waiting: { number: string; to: string; amount: string }[];
   activity: { id: string; kind: string; incoming: boolean; status: string; amount: string; who: string; time: number; ready: boolean; returned: boolean }[];
@@ -16,7 +18,8 @@ const STATUS: Record<string, string> = { sending: "Sending", unconfirmed: "Check
 
 export const account: Page = async ({ config, redraw }) => {
   const a = await get<Account>("/account").catch(() => undefined);
-  if (!a) return h("div", { class: "stack narrow" }, h("h1", {}, "Sign in to see your account"), signInButton("Sign in", ""));
+  if (!a) return h("div", { class: "stack narrow" }, h("h1", {}, "Sign in to see your account"), signInButton("Sign in", ""),
+    h("p", { class: "small" }, h("a", { href: link("/recover") }, "I lost my passkey")));
 
   const amount = h("input", { name: "amount", inputmode: "decimal", autocomplete: "off", placeholder: "20" });
   const to = h("input", { name: "to", autocomplete: "off", placeholder: "name@gmail.com or a Stellar address" });
@@ -35,6 +38,14 @@ export const account: Page = async ({ config, redraw }) => {
   return h("div", { class: "stack narrow" },
     h("div", { class: "row between" }, h("p", { class: "soft" }, a.address),
       h("button", { type: "button", class: "link", onclick: async () => { await post("/session/end"); go(link("/")); } }, "Sign out")),
+    a.replacedAt !== null && h("section", { class: "card stack", role: "alert" },
+      h("h2", {}, "Someone asked to replace your passkey"),
+      h("p", {}, `A new passkey takes over on ${new Date(a.replacedAt * 1000).toLocaleString()}. If this was not you, cancel it now and change your Gmail password.`),
+      action("Cancel it", "Waiting for you…", async () => {
+        const view = await get("/recovery");
+        await post("/recovery", await approve(view, "cancel recovery", fromHex(view.passkey)));
+        redraw();
+      }, "danger")),
     h("h1", { class: "balance", "aria-label": `Balance ${a.balance}` }, a.balance),
     action("Add $50 in test dollars", "Adding…", async () => { await post("/account/add"); redraw(); }, "quiet"),
     h("section", { class: "card stack" }, h("h2", {}, "Send money"),

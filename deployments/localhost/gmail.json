@@ -5,5 +5,6 @@
   "contract": "CAXDQE2BT3DWWZ6NJ4PHM2T2SVEMIE6PWCNJVDBPGP3IHOC62PZI6Z4L",
   "token": "CC4MHTX5FA5ZHCGWICZ3Y46AV72QISKWQFRJBPLT3GNTLWGETLO2FDHE",
   "site": "localhost",
+  "delay": 604800,
   "note": "Accepts emails signed by Gmail itself only. The dollars are test money made by this project."
 }

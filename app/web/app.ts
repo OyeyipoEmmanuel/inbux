@@ -3,7 +3,7 @@ import { get, practice } from "./api.ts";
 import { mailbox } from "./mailbox.ts";
 import { account } from "./pages/account.ts";
 import { home } from "./pages/home.ts";
-import { open } from "./pages/open.ts";
+import { open, recover } from "./pages/open.ts";
 import { request } from "./pages/request.ts";
 import { h, icons } from "./ui.ts";
 
@@ -11,6 +11,8 @@ export interface Config {
   address: string;
   /** Whether the server can read real email. */
   open: boolean;
+  /** Seconds before a new passkey takes over. */
+  delay: number;
 }
 export type Page = (o: {
   config: Config;
@@ -23,6 +25,7 @@ export type Page = (o: {
 const PAGES: [RegExp, Page][] = [
   [/^\/?$/, home],
   [/^\/open$/, open],
+  [/^\/recover$/, recover],
   [/^\/account$/, account],
   [/^\/(?:approve|pay)\/([0-9a-f]{32})$/, request],
 ];

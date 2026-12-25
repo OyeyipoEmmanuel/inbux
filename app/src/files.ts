@@ -35,5 +35,7 @@ export interface Deployment {
   token: string;
   /** The website passkeys belong to. */
   site: string;
+  /** Seconds before a new passkey takes over. */
+  delay: number;
   note: string;
 }

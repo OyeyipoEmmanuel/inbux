@@ -64,13 +64,15 @@ const verifyingKey = (name: string) => {
 };
 const site = process.env.INBUX_SITE ?? "localhost";
 const modulus = kind === "gmail" ? modulusOf(await gmailKey(GMAIL_SELECTOR)) : new SimulatedGmail().modulus;
+// Practice accounts recover in two minutes, so that people can see it happen.
+const delay = kind === "gmail" ? 7 * 24 * 60 * 60 : 2 * 60;
 const setup = {
   admin: relayer.publicKey(),
   token,
   gmail_keys: [modulus],
   pepper: Buffer.from(await prover.commit(pepper), "hex"),
   site: sha256(site),
-  delay: 7 * 24 * 60 * 60,
+  delay,
   pay_key: verifyingKey("pay"),
   own_key: verifyingKey("own"),
 };
@@ -110,6 +112,7 @@ const deployment: Deployment = {
   contract: id,
   token,
   site,
+  delay,
   note: `Accepts emails signed by ${kind === "gmail" ? "Gmail itself" : "a simulated Gmail key"} only. The dollars are test money made by this project.`,
 };
 writeJson(`deployments/${site}/${kind}.json`, deployment);

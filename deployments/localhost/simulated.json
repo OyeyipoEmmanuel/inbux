@@ -2,8 +2,9 @@
   "network": "testnet",
   "rpc": "https://soroban-testnet.stellar.org",
   "passphrase": "Test SDF Network ; September 2015",
-  "contract": "CCOMETT6YTP6DSSMNKXQNCRPEXSKKGPERA5MBVGURTENKY3VKCIK7BYT",
+  "contract": "CBSAGHIUCC5S4BCS6AXX6V3ECVBJLWHQTCCFDRCJCTC4RYWPDPXPQEM7",
   "token": "CC4MHTX5FA5ZHCGWICZ3Y46AV72QISKWQFRJBPLT3GNTLWGETLO2FDHE",
   "site": "localhost",
+  "delay": 120,
   "note": "Accepts emails signed by a simulated Gmail key only. The dollars are test money made by this project."
 }

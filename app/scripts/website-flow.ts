@@ -1,6 +1,6 @@
 /**
  * Uses the website like a person would, in a real Chrome with a virtual fingerprint reader:
- * practice mode from opening an account to being refused by Stellar.
+ * practice mode from opening an account to cancelling a thief's recovery.
  * Start the server first. Usage: node scripts/website-flow.ts [folder for screenshots]
  */
 import assert from "node:assert/strict";
@@ -98,6 +98,23 @@ try {
   await heading("Balance $100");
   await page.getByText("You took it back").waitFor();
   await done("money taken back: $100", "12-account");
+
+  // Someone in this Gmail asks for a new passkey, and the current one cancels it.
+  await page.goto(`${base}/practice/recover`);
+  await heading("Lost your passkey?");
+  await page.getByText("takes over after 2 minutes").waitFor();
+  await done("recovery page", "14-recover");
+  await button("Create a new passkey").click();
+  await heading("Now send one email");
+  await send();
+  await heading("Your new passkey is waiting");
+  await done("new passkey is waiting", "15-waiting");
+  await page.goto(`${base}/practice/account`);
+  await heading("Someone asked to replace your passkey");
+  await done("the owner is warned", "16-warning");
+  await button("Cancel it").click();
+  await page.getByRole("heading", { name: "Someone asked to replace" }).waitFor({ state: "detached" });
+  await done("cancelled");
 
   await page.setViewportSize({ width: 390, height: 844 });
   for (const [path, name, title] of [["/", "home", /^Your email/], ["/practice/account", "account", /^Balance/]] as const) {

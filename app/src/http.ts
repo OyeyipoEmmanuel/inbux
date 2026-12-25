@@ -14,6 +14,8 @@ export interface World {
   address: string;
   /** Whether emails can arrive. */
   open: boolean;
+  /** Seconds before a new passkey takes over. */
+  delay: number;
   practice?: Practice;
 }
 
@@ -76,7 +78,7 @@ function api(world: World, origin: string, cookie: string) {
 
     switch (`${req.method} ${what}${id ? "/:id" : ""}${verb ? "/" + verb : ""}`) {
       case "GET config":
-        return { address: world.address, open: world.open };
+        return { address: world.address, open: world.open, delay: world.delay };
 
       case "POST passkeys": {
         const b = await body(req);
@@ -86,7 +88,10 @@ function api(world: World, origin: string, cookie: string) {
         return { open, recover: accountCommand("recover", passkey) };
       }
       case "GET passkeys/:id":
-        return { open: store.opened(id!) };
+        return {
+          open: store.handled("open", id!), recovering: store.handled("recover", id!),
+          readyAt: store.recoveryBy(id!)?.ready_at ?? null, active: !!store.passkey(id!)?.address,
+        };
 
       case "POST challenge":
         return { challenge: sessions.challenge() };
@@ -94,7 +99,7 @@ function api(world: World, origin: string, cookie: string) {
         const b = await body(req);
         const known = store.passkeyOf(bytes(b.credential, 1, 1023).toString("base64url"));
         const passkey = known && store.passkey(known.code)!.passkey;
-        if (!known || !passkey) throw new Problem("We do not know that passkey. Open an account first.");
+        if (!known || !passkey) throw new Problem("That passkey does not control an account yet.");
         if (!sessions.check(passkey, signed(b))) throw new Problem("That did not work. Please try again.");
         if (!(await service.controls(known.address, passkey))) throw new Problem("That passkey does not control an account.");
         setCookie(res, sessions.start(known.address), 24 * 60 * 60);
@@ -112,6 +117,10 @@ function api(world: World, origin: string, cookie: string) {
         if (id !== "add") return;
         allow(limits.dollars, me());
         return service.addTestDollars(me());
+      case "GET recovery":
+        return service.cancelView(me());
+      case "POST recovery":
+        return service.cancelRecovery(me(), approval(await body(req)));
       case "GET gifts/:id":
         return service.takeBackView(me(), id!);
       case "POST gifts/:id":

@@ -54,6 +54,7 @@ export class Store {
         times TEXT NOT NULL, approval TEXT, resources TEXT);
       CREATE INDEX IF NOT EXISTS by_recipient ON requests (recipient, time);
       CREATE INDEX IF NOT EXISTS by_sender ON requests (sender, time);
+      CREATE TABLE IF NOT EXISTS recoveries (address TEXT PRIMARY KEY, code TEXT NOT NULL, ready_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS gifts (number TEXT PRIMARY KEY, sender TEXT NOT NULL, recipient TEXT NOT NULL, units TEXT NOT NULL, status TEXT NOT NULL);
     `);
   }
@@ -104,10 +105,29 @@ export class Store {
       | { code: string; passkey: Uint8Array; credential: string; address: string | null; funded: number }
       | undefined;
   }
-  /** Whether the email that names this passkey has opened its account. */
-  opened(code: string): boolean {
-    const sql = "SELECT 1 FROM requests WHERE kind = 'open' AND status = 'done' AND lower(subject) = ?";
-    return !!this.db.prepare(sql).get(`open account ${code}`);
+  /** Whether the email that names this passkey has done its work. */
+  handled(kind: "open" | "recover", code: string): boolean {
+    const sql = "SELECT 1 FROM requests WHERE kind = ? AND status = 'done' AND lower(subject) = ?";
+    return !!this.db.prepare(sql).get(kind, `${kind} account ${code}`);
+  }
+  /** Makes this the only passkey of an address, after a recovery. */
+  replacePasskeys(code: string, address: string) {
+    this.db.prepare("UPDATE passkeys SET address = NULL WHERE address = ?").run(address);
+    this.link(code, address);
+  }
+
+  addRecovery(address: string, code: string, readyAt: number) {
+    this.db.prepare("INSERT OR REPLACE INTO recoveries (address, code, ready_at) VALUES (?, ?, ?)").run(address, code, readyAt);
+  }
+  recoveryBy(code: string) {
+    return this.db.prepare("SELECT ready_at FROM recoveries WHERE code = ?").get(code) as { ready_at: number } | undefined;
+  }
+  dueRecoveries(time: number) {
+    const sql = "SELECT address, code FROM recoveries WHERE ready_at < ?";
+    return this.db.prepare(sql).all(time) as unknown as { address: string; code: string }[];
+  }
+  endRecovery(address: string) {
+    this.db.prepare("DELETE FROM recoveries WHERE address = ?").run(address);
   }
   /** The passkeys an address has used. The browser offers whichever this device has. */
   credentialsOf(address: string): string[] {
