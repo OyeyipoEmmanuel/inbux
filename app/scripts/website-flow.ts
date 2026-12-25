@@ -39,12 +39,12 @@ try {
   await page.goto(base);
   await heading("Send money from your Gmail");
   // The page sends one email by itself, then the visitor sends another.
-  await page.getByText("you@gmail.com sent you $20").waitFor();
+  await page.getByText("joanne@gmail.com got $20").waitFor();
   await button("Send again").waitFor();
   await page.getByLabel("Amount in dollars").fill("35");
   await page.getByLabel("Gmail name").fill("ada");
   await button("Send again").click();
-  await page.getByText("you@gmail.com sent you $35").waitFor();
+  await page.getByText("ada@gmail.com got $35").waitFor();
   await done("home page", "1-home");
 
   await page.goto(`${base}/practice`);

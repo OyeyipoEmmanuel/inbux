@@ -16,7 +16,8 @@ export async function animate(root: HTMLElement, page: AbortSignal) {
   page.addEventListener("abort", () => media.revert());
 
   // First the sections that hold still, because they push everything below them down.
-  media.add("(prefers-reduced-motion: no-preference) and (min-height: 560px)", () => {
+  const calm = "(prefers-reduced-motion: no-preference)";
+  media.add(`${calm} and (min-width: 921px) and (min-height: 540px), ${calm} and (min-height: 600px)`, () => {
     const [a, b] = [meet(), story()];
     return () => { a(); b(); };
   });
@@ -26,8 +27,8 @@ export async function animate(root: HTMLElement, page: AbortSignal) {
     const title = SplitText.create(one(".hero h1"), { type: "lines,words", mask: "lines", linesClass: "line" });
     gsap.timeline({ defaults: { ease: "power4.out" }, onComplete: () => title.revert() })
       .set(one(".hero"), { visibility: "visible" })
-      .from(title.words, { yPercent: 115, rotate: 5, duration: 1.1, stagger: 0.055 })
-      .from(all(".hero .rise"), { y: 26, autoAlpha: 0, duration: 0.9, stagger: 0.09 }, 0.45);
+      .from(title.words, { yPercent: 115, rotate: 5, duration: 0.8, stagger: 0.04 })
+      .from(all(".hero .rise"), { y: 26, autoAlpha: 0, duration: 0.7 }, 0.25);
 
     // Section titles, one line after another.
     for (const h of all("[data-title]")) {
@@ -38,7 +39,6 @@ export async function animate(root: HTMLElement, page: AbortSignal) {
       gsap.from(group.children, { y: 56, autoAlpha: 0, scale: 0.97, duration: 0.95, stagger: 0.09, ease: "power3.out", scrollTrigger: { trigger: group, start: "top 80%" } });
     }
 
-    gsap.to(all(".hero .ring"), { scale: 1.35, transformOrigin: "center", ease: "none", scrollTrigger: { trigger: one(".hero"), start: "top top", end: "bottom top", scrub: true } });
     // The belts run by themselves and faster while you scroll.
     all(".belt-in").forEach((belt, i) => {
       const loop = gsap.fromTo(belt, { xPercent: i ? -50 : 0 }, { xPercent: i ? 0 : -50, duration: 46, ease: "none", repeat: -1 });

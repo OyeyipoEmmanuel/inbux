@@ -32,8 +32,7 @@ export const home: Page = ({ config, page, shown }) => {
 
   const start = config.open ? { text: "Open my account", href: "/open" } : { text: "Try it yourself", href: "/practice" };
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const top = hero(config.address, still,
-    h("a", { class: "button big", href: start.href }, start.text), h("a", { class: "button white big", href: "#how" }, "See how it works"));
+  const top = hero(still, start.href);
 
   const screen = (title: string, ...children: Node[]) => h("div", { class: "screen" }, h("p", { class: "screen-title" }, title), ...children);
   const steps = [
