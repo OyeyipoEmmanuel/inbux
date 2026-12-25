@@ -1,14 +1,26 @@
-/** Puts test dollars and the contract on Stellar's test network. Usage: npm run deploy -- <file.wasm> */
-import { Address, Asset, BASE_FEE, Keypair, Networks, Operation, TransactionBuilder, contract } from "@stellar/stellar-sdk";
+/**
+ * Puts test dollars and the contract on Stellar's test network.
+ * Usage: npm run deploy -- gmail|simulated [file.wasm]
+ * "gmail" accepts only emails signed with the key Gmail publishes. "simulated" accepts
+ * only our stand-in, for tests. Set INBUX_SITE to the website's domain.
+ */
+import {
+  Address, Asset, BASE_FEE, Contract, Keypair, Networks, Operation, SorobanDataBuilder, TransactionBuilder, contract, rpc, xdr,
+} from "@stellar/stellar-sdk";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Sender } from "../src/contract.ts";
 import { readJson, secret, sha256, writeJson, type Deployment } from "../src/files.ts";
+import { gmailKey, modulusOf } from "../src/dkim.ts";
 import { Prover } from "../src/prover.ts";
 import { SimulatedGmail } from "./simulated.ts";
 
 const RPC = "https://soroban-testnet.stellar.org";
-const wasm = readFileSync(process.argv[2] ?? "../target/wasm32v1-none/release/inbux.wasm");
+const kind = process.argv[2];
+if (kind !== "gmail" && kind !== "simulated") throw new Error("Usage: npm run deploy -- gmail|simulated [file.wasm]");
+/** The name of the key Gmail signs with now, as seen in real emails. */
+const GMAIL_SELECTOR = "20260707";
+const wasm = readFileSync(process.argv[3] ?? "../target/wasm32v1-none/release/inbux.wasm");
 const newKey = () => Keypair.random().secret();
 const relayer = Keypair.fromSecret(secret("relayer", newKey));
 const issuer = Keypair.fromSecret(secret("test-dollar-issuer", newKey));
@@ -49,11 +61,12 @@ const verifyingKey = (name: string) => {
   const bytes = Object.fromEntries(Object.entries(points).map(([k, v]) => [k, Buffer.from(v, "hex")]));
   return { ...bytes, ic: ic.map((p) => Buffer.from(p, "hex")) };
 };
-const site = "inbux.app";
+const site = process.env.INBUX_SITE ?? "inbux.app";
+const modulus = kind === "gmail" ? modulusOf(await gmailKey(GMAIL_SELECTOR)) : new SimulatedGmail().modulus;
 const setup = {
   admin: relayer.publicKey(),
   token,
-  gmail_keys: [new SimulatedGmail().modulus],
+  gmail_keys: [modulus],
   pepper: Buffer.from(await prover.commit(pepper), "hex"),
   site: sha256(site),
   delay: 7 * 24 * 60 * 60,
@@ -70,14 +83,33 @@ const created = await sender.send(
     constructorArgs: spec.funcArgsToScVals("__constructor", { setup }),
   }),
 );
+const id = Address.fromScVal(created.value as any).toString();
+
+// Pay the rent for the contract and its code now, so that no user has to.
+const DAYS = 120;
+const code = xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: sha256(wasm) as any }));
+for (const key of [new Contract(id).getFootprint(), code]) {
+  const source = await sender.server.getAccount(relayer.publicKey());
+  const tx = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+    .addOperation(Operation.extendFootprintTtl({ extendTo: DAYS * 17_280 }))
+    .setSorobanData(new SorobanDataBuilder().setReadOnly([key]).build())
+    .setTimeout(60)
+    .build();
+  const valid = await sender.server.simulateTransaction(tx);
+  if (!rpc.Api.isSimulationSuccess(valid)) throw new Error("could not work out the rent");
+  const paid = await sender.submit(rpc.assembleTransaction(tx, valid).build());
+  if (!paid.ok) throw new Error(`could not pay the rent: ${paid.hash}`);
+  console.log("rent           ", paid.hash, `${Number(valid.minResourceFee) / 1e7} XLM at most`);
+}
+
 const deployment: Deployment = {
   network: "testnet",
   rpc: RPC,
   passphrase: Networks.TESTNET,
-  contract: Address.fromScVal(created.value as any).toString(),
+  contract: id,
   token,
   site,
-  note: "Accepts emails signed by a simulated Gmail key only. The dollars are test money made by this project.",
+  note: `Accepts emails signed by ${kind === "gmail" ? "Gmail itself" : "a simulated Gmail key"} only. The dollars are test money made by this project.`,
 };
-writeJson("deployments/simulated.json", deployment);
-console.log("contract       ", created.hash, "\n", deployment.contract);
+writeJson(`deployments/${kind}.json`, deployment);
+console.log("contract       ", created.hash, "\n", id);

@@ -55,16 +55,17 @@ const payment = {
   amount: Buffer.from("20"),
   approval: maria.phone.approve(inbux, "pay", mail.digest),
 };
-record("We change $20 to $2000", await inbux.cheat("pay", payment, { ...payment, amount: Buffer.from("2000") }), false);
+const resources = await inbux.resources("pay", payment);
+record("We change $20 to $2000", await inbux.cheat("pay", { ...payment, amount: Buffer.from("2000") }, resources), false);
 const thief = new SimulatedPhone();
 record("A thief in Maria's Gmail uses their own fingerprint",
-  await inbux.cheat("pay", payment, { ...payment, approval: thief.approve(inbux, "pay", mail.digest) }), false);
+  await inbux.cheat("pay", { ...payment, approval: thief.approve(inbux, "pay", mail.digest) }, resources), false);
 
 const sending = Date.now();
 const paid = await inbux.call("pay", payment);
 record("Maria pays Joanne $20", paid);
 console.log(`        on Stellar in ${((Date.now() - sending) / 1000).toFixed(1)}s`);
-const gift = (paid.value as any)?.value ?? paid.value;
+const gift = paid.value;
 console.log(`        Maria ${await balance(maria)}, Joanne ${await balance(joanne)}, gift number ${gift}`);
 
 record("Joanne opens her account", await open(joanne));

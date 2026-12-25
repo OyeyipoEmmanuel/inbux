@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { dollars, parse } from "../src/command.ts";
+import { readMail } from "../src/dkim.ts";
+import { letter } from "../src/letters.ts";
+import { SimulatedGmail } from "../scripts/simulated.ts";
+
+const gmail = new SimulatedGmail();
+const mail = gmail.send("Maria <maria@gmail.com>", "Send 20 USDC to joanne@gmail.com");
+const text = mail.raw.toString();
+const read = (raw: string) => readMail(Buffer.from(raw), gmail.lookup);
+
+test("reads a signed email", async () => {
+  const m = await read(text);
+  assert.deepEqual(m.signed, mail.signed);
+  assert.equal(m.from, "maria@gmail.com");
+  assert.equal(m.subject, "Send 20 USDC to joanne@gmail.com");
+});
+
+test("unsigned additions change nothing", async () => {
+  const m = await read("Received: by somewhere\r\n" + text);
+  assert.deepEqual(m.digest, mail.digest);
+});
+
+test("refuses changed emails", async () => {
+  const changes = {
+    amount: text.replace("20 USDC", "2000 USDC"),
+    recipient: text.replace("joanne@", "thief@"),
+    sender: text.replace("<maria@", "<thief@"),
+    "second subject above": "Subject: Send 2000 USDC to thief@gmail.com\r\n" + text,
+    "second subject below": text.replace("Message-id:", "Subject: Send 2000 USDC to thief@gmail.com\r\nMessage-id:"),
+    "second sender": "From: thief@gmail.com\r\n" + text,
+    "other domain": text.replace("d=gmail.com", "d=thief.com"),
+    "sender not signed twice": text.replace("mime-version:from:to", "mime-version:to"),
+    "no signature": text.slice(0, text.indexOf("Dkim-signature")) + "\r\n\r\n",
+    empty: "",
+  };
+  for (const [name, raw] of Object.entries(changes)) {
+    assert.notEqual(raw, text, name);
+    await assert.rejects(read(raw), { constructor: (await import("../src/dkim.ts")).BadMail }, name);
+  }
+});
+
+test("understands subjects", () => {
+  assert.deepEqual(parse("Send 20 USDC to Joanne@gmail.com"), { kind: "pay", amount: "20", units: 200_000_000n, to: "joanne@gmail.com" });
+  assert.deepEqual(parse("send $20.50 to joanne@gmail.com"), { kind: "pay", amount: "$20.50", units: 205_000_000n, to: "joanne@gmail.com" });
+  const g = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+  assert.deepEqual(parse(`Send 5 to ${g}`), { kind: "withdraw", amount: "5", units: 50_000_000n, to: g });
+  assert.equal(parse("Open account " + "a1".repeat(16))?.kind, "open");
+  for (const s of ["", "hello", "Send 0 to a@gmail.com", "Send -5 to a@gmail.com", "Send 1,000 to a@gmail.com", "Send 5 EURC to a@gmail.com",
+    "Send 20 USDC to a@yahoo.com", "Send 20 USDC to a@gmail.com now", "Re: Send 20 USDC to a@gmail.com", "Open account a1"]) {
+    assert.equal(parse(s), undefined, s);
+  }
+});
+
+test("shows dollars", () => {
+  assert.deepEqual([200_000_000n, 205_000_000n, 1n, 10_000_000_000n].map(dollars), ["$20", "$20.50", "$0.0000001", "$1000"]);
+});
+
+test("letters escape what people write", () => {
+  const { html } = letter({ to: "a@gmail.com", subject: "x", title: "<script>", lines: ['"><img src=x>'] });
+  assert.ok(!html.includes("<script>") && !html.includes("<img"));
+});

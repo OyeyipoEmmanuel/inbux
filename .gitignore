@@ -7,3 +7,4 @@ keys/
 test_snapshots/
 .stellar/
 .secrets/
+!.env.example

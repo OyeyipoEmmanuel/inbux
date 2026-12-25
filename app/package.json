@@ -6,15 +6,24 @@
     "node": ">=24"
   },
   "scripts": {
+    "start": "node --env-file-if-exists=../.env src/main.ts",
     "deploy": "node scripts/deploy.ts",
     "first-payment": "node scripts/first-payment.ts",
+    "email-flow": "node scripts/email-flow.ts",
+    "test": "node --test \"tests/*.test.ts\"",
     "check": "tsc --noEmit"
   },
   "dependencies": {
-    "@stellar/stellar-sdk": "^17.5.0"
+    "@stellar/stellar-sdk": "^17.5.0",
+    "imapflow": "^2.15.2",
+    "nodemailer": "^11.1.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
     "typescript": "^7.1.2"
+  },
+  "overrides": {
+    "axios": "1.23.0"
   }
 }

@@ -1,0 +1,68 @@
+/** A normal mailbox: reads new mail over IMAP and sends answers over SMTP. */
+import { ImapFlow } from "imapflow";
+import { createTransport } from "nodemailer";
+import type { Letter } from "./letters.ts";
+
+export interface MailSettings {
+  user: string;
+  pass: string;
+  imap: string;
+  smtp: string;
+  /** The address people write to. */
+  address: string;
+}
+
+export function mailSettings(env = process.env): MailSettings | undefined {
+  const { MAIL_USER: user, MAIL_PASS: pass, MAIL_IMAP: imap, MAIL_SMTP: smtp, MAIL_ADDRESS: address } = env;
+  if (!user || !pass || !imap || !smtp) return;
+  return { user, pass, imap, smtp, address: address || user };
+}
+
+export function sender({ user, pass, smtp, address }: MailSettings) {
+  const transport = createTransport({ host: smtp, port: 465, secure: true, auth: { user, pass } });
+  return ({ to, subject, text, html, replyTo }: Letter) =>
+    transport.sendMail({
+      from: { name: "Inbux", address },
+      to: { name: "", address: to },
+      subject, text, html,
+      ...(replyTo && { inReplyTo: replyTo, references: replyTo }),
+      headers: { "Auto-Submitted": "auto-replied" },
+    });
+}
+
+/** Hands every unread email to `receive`, forever. Reconnects when the line drops. */
+export async function watch(settings: MailSettings, receive: (raw: Buffer) => Promise<unknown>) {
+  for (let wait = 1; ; wait = Math.min(wait * 2, 60)) {
+    const client = new ImapFlow({
+      host: settings.imap, port: 993, secure: true, logger: false,
+      auth: { user: settings.user, pass: settings.pass },
+    });
+    client.on("error", () => {});
+    try {
+      await client.connect();
+      await client.mailboxOpen("INBOX");
+      console.log("mailbox connected");
+      let arrived = true;
+      client.on("exists", () => (arrived = true));
+      while (client.usable) {
+        while (arrived) {
+          arrived = false;
+          const unread = (await client.search({ seen: false }, { uid: true })) || [];
+          for (const uid of unread) {
+            const mail = await client.fetchOne(uid, { source: { maxLength: 256 * 1024 } }, { uid: true });
+            if (mail && mail.source) await receive(mail.source);
+            await client.messageFlagsAdd(uid, ["\\Seen"], { uid: true });
+          }
+        }
+        wait = 1;
+        // Returns when something happens in the mailbox. Checks again after a minute anyway.
+        await Promise.race([client.idle(), new Promise((r) => setTimeout(r, 60_000))]);
+        arrived = true;
+      }
+    } catch (e) {
+      console.error("mailbox:", (e as Error).message);
+    }
+    client.close();
+    await new Promise((r) => setTimeout(r, wait * 1000));
+  }
+}

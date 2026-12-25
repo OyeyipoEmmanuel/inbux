@@ -343,8 +343,9 @@ impl Inbux {
     }
 }
 
+/// Renewing this entry also renews the contract's code, which costs far more than a
+/// payment. No user should pay that, so the operator renews both from outside.
 fn setup(e: &Env) -> Setup {
-    e.storage().instance().extend_ttl(RENEW_BELOW, RENEW_TO);
     e.storage().instance().get(&Key::Setup).expect("set by the constructor")
 }
 

@@ -15,6 +15,32 @@ export interface Result {
   hash: string;
   ok: boolean;
   value?: unknown;
+  /** What the call used, so that a changed copy of it can be sent. */
+  resources?: Resources;
+}
+export interface Resources {
+  fee: string;
+  /** SorobanTransactionData as base64 XDR. */
+  data: string;
+}
+
+/** The contract would refuse this call, or did. */
+export class Refused extends Error {
+  readonly code: number | undefined;
+  constructor(detail: string) {
+    super(detail);
+    this.code = Number(/Error\(Contract, #(\d+)\)/.exec(detail)?.[1]) || undefined;
+    // A signature by another passkey stops the contract before it can name the error.
+    if (!this.code && detail.includes("Error(Crypto, InvalidInput)")) this.code = 9;
+  }
+}
+/** The transaction was sent, but its result is not known yet. */
+export class Unconfirmed extends Error {
+  readonly hash: string;
+  constructor(hash: string) {
+    super(`No result yet for ${hash}`);
+    this.hash = hash;
+  }
 }
 
 const hex = (s: string) => Buffer.from(s, "hex");
@@ -54,20 +80,45 @@ export class Sender {
 
   async submit(tx: Transaction): Promise<Result> {
     tx.sign(this.keypair);
-    const sent = await this.server.sendTransaction(tx);
-    if (sent.status !== "PENDING") throw new Error(`Stellar did not take the transaction: ${sent.status}`);
-    const done = await this.server.pollTransaction(sent.hash, { attempts: 60, sleepStrategy: () => 500 });
-    if (done.status === rpc.Api.GetTransactionStatus.NOT_FOUND) throw new Error(`No result yet for ${sent.hash}`);
+    const hash = Buffer.from(tx.hash()).toString("hex");
+    const sent = await this.server.sendTransaction(tx).catch(() => undefined);
+    if (sent && sent.status !== "PENDING" && sent.status !== "DUPLICATE") {
+      throw new Error(`Stellar did not take the transaction: ${sent.status}`);
+    }
+    return (await this.result(hash)) ?? Promise.reject(new Unconfirmed(hash));
+  }
+
+  /** Waits up to 30 seconds for a transaction's result. */
+  async result(hash: string, attempts = 60): Promise<Result | undefined> {
+    const done = await this.server.pollTransaction(hash, { attempts, sleepStrategy: () => 500 }).catch(() => undefined);
+    if (!done || done.status === rpc.Api.GetTransactionStatus.NOT_FOUND) return;
     return {
-      hash: sent.hash,
+      hash,
       ok: done.status === rpc.Api.GetTransactionStatus.SUCCESS,
       value: "returnValue" in done ? done.returnValue : undefined,
     };
   }
 
+  private last: Promise<unknown> = Promise.resolve();
+  /** One at a time, because each transaction takes the account's next number. */
+  inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.last.then(work, work);
+    this.last = next.catch(() => undefined);
+    return next;
+  }
+
   /** Works out what a contract call needs, then sends it. Throws if it would fail. */
-  async send(operation: xdr.Operation) {
-    return this.submit(await this.server.prepareTransaction(await this.build(operation)));
+  send(operation: xdr.Operation): Promise<Result> {
+    return this.inTurn(async () => {
+      const tx = await this.build(operation);
+      const valid = await this.server.simulateTransaction(tx);
+      if (!rpc.Api.isSimulationSuccess(valid)) throw new Refused("error" in valid ? valid.error : "needs restoring");
+      const resources = {
+        fee: String(Number(BASE_FEE) + Number(valid.minResourceFee)),
+        data: valid.transactionData.build().toXDR("base64"),
+      };
+      return { ...(await this.submit(rpc.assembleTransaction(tx, valid).build())), resources };
+    });
   }
 }
 
@@ -93,7 +144,14 @@ export class Inbux {
 
   async call(name: string, args: object): Promise<Result> {
     const result = await this.sender.send(this.operation(name, args));
-    return { ...result, value: result.value && this.spec.funcResToNative(name, result.value as xdr.ScVal) };
+    if (!result.ok) throw new Refused(`${name} failed in ${result.hash}`);
+    return { ...result, value: this.value(name, result) };
+  }
+
+  /** What a contract function returned. */
+  value(name: string, result: Result): any {
+    const value = result.value && this.spec.funcResToNative(name, result.value as xdr.ScVal);
+    return value && typeof value === "object" && "unwrap" in value ? (value as any).unwrap() : value;
   }
 
   async read(name: string, args: object): Promise<any> {
@@ -102,24 +160,31 @@ export class Inbux {
     return this.spec.funcResToNative(name, sim.result!.retval);
   }
 
+  /** What a valid call would use, without sending it. */
+  async resources(name: string, args: object): Promise<Resources> {
+    const valid = await this.sender.server.simulateTransaction(await this.sender.build(this.operation(name, args)));
+    if (!rpc.Api.isSimulationSuccess(valid)) throw new Refused("error" in valid ? valid.error : "needs restoring");
+    return {
+      fee: String(Number(BASE_FEE) + Number(valid.minResourceFee)),
+      data: valid.transactionData.build().toXDR("base64"),
+    };
+  }
+
   /**
    * Sends a changed copy of a valid call. Stellar's tools refuse to build a call that
    * would fail, so this borrows the resources of the valid one and lets the network
    * itself refuse it, on the record.
    */
-  async cheat(name: string, honest: object, changed: object): Promise<Result> {
-    const valid = await this.sender.server.simulateTransaction(await this.sender.build(this.operation(name, honest)));
-    if (!rpc.Api.isSimulationSuccess(valid)) throw new Error("the unchanged call must be valid");
-    const source = await this.sender.server.getAccount(this.sender.keypair.publicKey());
-    const tx = new TransactionBuilder(source, {
-      fee: String(Number(BASE_FEE) + Number(valid.minResourceFee)),
-      networkPassphrase: this.deployment.passphrase,
-    })
-      .addOperation(this.operation(name, changed))
-      .setSorobanData(valid.transactionData.build())
-      .setTimeout(60)
-      .build();
-    return this.sender.submit(tx);
+  cheat(name: string, changed: object, { fee, data }: Resources): Promise<Result> {
+    return this.sender.inTurn(async () => {
+      const source = await this.sender.server.getAccount(this.sender.keypair.publicKey());
+      const tx = new TransactionBuilder(source, { fee, networkPassphrase: this.deployment.passphrase })
+        .addOperation(this.operation(name, changed))
+        .setSorobanData(data)
+        .setTimeout(60)
+        .build();
+      return this.sender.submit(tx);
+    });
   }
 
   /** What a passkey must sign to approve `action` on `subject`. See contracts/inbux/src/passkey.rs. */
