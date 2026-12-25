@@ -79,7 +79,7 @@ const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
   repeat(page, async () => {
     const p = await get<Progress>(`/passkeys/${subject.slice(-32)}`);
     if (kind === "open" && p.open) {
-      finish("Your account is open", "We added $50 in test dollars so you can try it. Sign in with your new passkey to see it.");
+      finish("Your account is open", "We added $50 so you can try it. Sign in with your new passkey to see it.");
       return null;
     }
     if (kind === "recover" && p.recovering) {

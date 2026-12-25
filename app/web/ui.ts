@@ -18,7 +18,7 @@ function set(el: Element, props: Props) {
 const flat = (children: Child[]): (Node | string)[] =>
   children.flatMap((c) => (Array.isArray(c) ? flat(c) : c === false || c === null || c === undefined ? [] : [c]));
 
-function svg(tag: string, props: Props, ...children: (Element | string)[]) {
+export function svg(tag: string, props: Props, ...children: (Element | string)[]) {
   const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
   set(el, props);
   el.append(...children);
@@ -30,6 +30,7 @@ export const icons = {
   done: () => icon("M4.5 12.5l5 5 10-11"),
   now: () => icon("M12 3a9 9 0 1 0 9 9"),
   later: () => icon("M12 12h.01"),
+  mail: () => icon("M4 6h16v12H4zM4.5 7l7.5 6 7.5-6"),
   arrow: () => icon("M5 12h14M13 6l6 6-6 6"),
   logo: () =>
     svg("svg", { viewBox: "0 0 32 32", "aria-hidden": "true" },
@@ -42,8 +43,8 @@ const RIDGES = ["M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4", "M14 13.12c0 2.38 0
   "M2 12a10 10 0 0 1 18-6", "M2 16h.01", "M21.8 16c.2-2 .131-5.354 0-6", "M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2",
   "M8.65 22c.21-.66.45-1.32.57-2", "M9 6.8a6 6 0 0 1 9 5.2v2"];
 /** A fingerprint whose lines can be drawn one by one. Shape from Lucide (ISC license). */
-export const fingerprint = () =>
-  svg("svg", { class: "ridges", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.4", "stroke-linecap": "round", "aria-hidden": "true" },
+export const fingerprint = (style = "") =>
+  svg("svg", { class: `ridges ${style}`, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.4", "stroke-linecap": "round", "aria-hidden": "true" },
     ...RIDGES.map((d) => svg("path", { d, pathLength: "1" })));
 
 /** Rings that spread out from one point, behind blue panels. */
@@ -68,7 +69,7 @@ export function card({ from, to, amount, settled, fresh = false, forged, kind = 
     h("div", { class: `person${changed ? " changed" : ""}` }, h("span", { class: "face", "aria-hidden": "true" }, who[0]!.toUpperCase()),
       h("p", {}, h("span", {}, label), h("b", {}, who.split("@")[0]!, who.includes("@") && [h("wbr"), `@${who.split("@")[1]}`])));
   return h("div", { class: `pay${forged ? " forged" : ""}` }, rings(),
-    h("div", { class: "pay-top" }, h("span", {}, "Test dollars"),
+    h("div", { class: "pay-top" }, h("span", {}, "Inbux"),
       settled !== undefined && !forged && h("span", { class: `settled${fresh ? " fresh" : ""}` }, icons.done(), `On Stellar, ${new Date(settled).toLocaleTimeString("en-GB")}`)),
     h("p", { class: `sum${forged === "amount" ? " changed" : ""}` }, amount),
     h("div", { class: "people" }, person("From", from), h("span", { class: "way" }, icons.arrow()), person(kind, to, forged === "to")),

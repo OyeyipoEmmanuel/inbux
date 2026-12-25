@@ -1,22 +1,39 @@
 import { link, practice } from "../api.ts";
 import type { Page } from "../app.ts";
+import { appToInstall, coin, joanne, walletToSetUp, wordsToKeep } from "../art.ts";
+import { hero } from "../hero.ts";
 import { card, fingerprint, h, icons, rings } from "../ui.ts";
 import { signInButton } from "./open.ts";
 
-const SUBJECT = "Send 20 USDC to joanne@gmail.com";
+const SUBJECT = "Send $20 to joanne@gmail.com";
+/** What people might send, and why. */
+const REASONS = [
+  [["Rent", 450, "landlord.tunde"], ["Pocket money", 15, "little.sis"], ["Dinner last night", 32, "maria"], ["Logo design", 280, "kofi.draws"], ["Sending it home", 120, "mum"], ["Concert ticket", 65, "ada"]],
+  [["Birthday", 50, "grandpa.joe"], ["First sale", 24, "handmade.by.li"], ["Guitar lesson", 40, "teacher.sam"], ["Shared taxi", 9, "priya"], ["School fees", 300, "nephew.ben"], ["Bug fixed", 150, "dev.noor"]],
+] as const;
+const OLD_WAY = ["Choose a wallet app", "Install it", "Write down 12 secret words", "Buy coins to pay the fees", "Ask them to do all of that too",
+  "Get their 56-character address", "Send a small test first", "Send the rest", "Hope the address was right"];
+const QUESTIONS = [
+  ["Can Inbux read my inbox?", "No. We only see the emails you send to us, and we never ask for your Gmail password."],
+  ["What if they never open an account?", "The money waits for them. Until they open one, you can take it back."],
+  ["What if someone gets into my Gmail?", "They still need your fingerprint or face to pay anyone. If they ask for a new passkey, it takes 7 days. We warn you, and your current passkey can cancel it."],
+  ["What if Inbux shuts down?", "You can still take your money out. Our rescue tool needs only your Gmail and your recovery code, and none of our servers."],
+  ["Does it work with other email?", "Only Gmail for now."],
+] as const;
 
 export const home: Page = ({ config, page, shown }) => {
   if (practice()) {
     return h("div", { class: "stack" },
       h("h1", {}, "Try it without your own email"),
-      h("p", { class: "lead" }, "The mailbox on this page stands in for Gmail. Your fingerprint, the private proof and Stellar’s test network are real."),
+      h("p", { class: "lead" }, "The mailbox on this page stands in for Gmail. Your fingerprint, the private proof and the payment on Stellar are real."),
       h("div", { class: "row" }, h("a", { class: "button", href: link("/open") }, "Open a practice account"), signInButton()),
       card({ from: "maria@gmail.com", to: "joanne@gmail.com", amount: "$20" }));
   }
 
-  const begin = config.open ? { text: "Open my account", href: "/open" } : { text: "Try it now", href: "/practice" };
-  const canvas = h("canvas", { "aria-hidden": "true" });
+  const start = config.open ? { text: "Open my account", href: "/open" } : { text: "Try it yourself", href: "/practice" };
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const top = hero(config.address, still,
+    h("a", { class: "button big", href: start.href }, start.text), h("a", { class: "button white big", href: "#how" }, "See how it works"));
 
   const screen = (title: string, ...children: Node[]) => h("div", { class: "screen" }, h("p", { class: "screen-title" }, title), ...children);
   const steps = [
@@ -26,7 +43,7 @@ export const home: Page = ({ config, page, shown }) => {
         h("p", { class: "line subject" }, h("span", {}, "Subject"), h("b", { "data-type": SUBJECT }, SUBJECT)),
         h("span", { class: "key" }, "Send")) },
     { title: "Approve it", text: "We reply with a link. Touch the sensor or look at your phone. Nothing moves before that.",
-      screen: screen("Send $20 to Joanne?", h("div", { class: "print" }, fingerprint(), h("span", { class: "ok" }, icons.done())), h("span", { class: "key" }, "Approved")) },
+      screen: screen("Send $20 to Joanne?", h("div", { class: "print" }, fingerprint("ghost"), fingerprint(), h("span", { class: "ok" }, icons.done())), h("span", { class: "key" }, "Approved")) },
     { title: "She has the money", text: "It takes seconds. Joanne gets an email, even if she has never heard of us.",
       screen: screen("Joanne’s inbox",
         h("div", { class: "note" }, h("b", {}, "maria@gmail.com sent you $20"), h("span", {}, "Open your account to use it.")),
@@ -34,22 +51,40 @@ export const home: Page = ({ config, page, shown }) => {
   ];
 
   const node = h("div", { class: "home" },
-    h("section", { class: `hero${still ? "" : " wait"}` },
-      h("div", { class: "hero-text" },
-        h("h1", {}, "Your email is now your money account"),
-        h("p", { class: "lead rise" }, "Send digital dollars from your own Gmail to any Gmail address. They need no app and no wallet."),
-        h("div", { class: "row rise" }, h("a", { class: "button big", href: begin.href }, begin.text), h("a", { class: "button quiet big", href: "#how" }, "See how it works")),
-        h("p", { class: "small soft rise" }, config.open ? ["Rather not use your email? ", h("a", { href: "/practice" }, "Try practice mode")] : "Runs on Stellar’s test network with test dollars.")),
-      canvas),
+    top.node,
 
-    h("section", { class: "statement" },
-      h("p", {}, "Joanne has never used crypto. She has no app, no wallet and no twelve secret words to lose. She has an email address. That is all she needs to get paid.")),
+    h("section", { class: "meet" },
+      h("div", { class: "meet-in" },
+        h("div", { class: "meet-text" },
+          h("h2", { class: "title" }, "Joanne has never used crypto"),
+          h("p", { class: "lead" }, "What she needs to get paid:"),
+          h("ul", {}, ["An app", "A wallet", "Twelve secret words"].map((t) => h("li", {}, h("span", {}, t)))),
+          h("p", { class: "title just" }, "Just her email address")),
+        h("div", { class: "meet-art" }, joanne(),
+          h("div", { class: "thing one" }, appToInstall()), h("div", { class: "thing two" }, walletToSetUp()), h("div", { class: "thing three" }, wordsToKeep()),
+          h("div", { class: "note bubble" }, h("b", {}, "maria@gmail.com sent you $20"), h("span", {}, "Just now"))))),
 
     h("section", { class: "story", id: "how" },
       h("div", { class: "story-in" },
         h("div", { class: "steps" }, steps.map((s) => h("div", { class: "step" }, h("h2", {}, s.title), h("p", { class: "lead" }, s.text))),
           h("div", { class: "dots", "aria-hidden": "true" }, steps.map(() => h("span", {}, h("i", {}))))),
         h("div", { class: "phone", "aria-hidden": "true" }, h("div", { class: "glass" }, steps.map((s) => s.screen))))),
+
+    h("section", { class: "wall" },
+      h("h2", { class: "title", "data-title": true }, "If they have a Gmail, you can pay them"),
+      h("div", { class: "belts" }, REASONS.map((row) => h("div", { class: "belt" }, h("div", { class: "belt-in" },
+        // Twice, so that the belt never ends.
+        [0, 1].map((copy) => h("div", { class: "belt-set", ...(copy && { "aria-hidden": "true" }) },
+          row.map(([why, n, who]) => h("article", { class: "slip" }, h("span", { class: "face", "aria-hidden": "true" }, who[0]!.toUpperCase()),
+            h("p", {}, h("span", {}, why), h("b", {}, `Send $${n} to ${who}@gmail.com`))))))))))),
+
+    h("section", { class: "versus" },
+      h("h2", { class: "title", "data-title": true }, "Nine steps, or one email"),
+      h("div", { class: "versus-in" },
+        h("div", { class: "old" }, h("h3", {}, "Sending crypto the usual way"), h("ol", {}, OLD_WAY.map((t) => h("li", {}, h("span", {}, t))))),
+        h("div", { class: "new" }, rings(), h("h3", {}, "Sending it with Inbux"),
+          h("div", { class: "one-line" }, h("span", { class: "face", "aria-hidden": "true" }, icons.mail()), h("p", {}, SUBJECT)),
+          h("p", { class: "huge" }, "Done.")))),
 
     h("section", { class: "safe", id: "safety" },
       h("h2", { class: "title", "data-title": true }, "A thief in your Gmail can’t just spend your money"),
@@ -69,7 +104,7 @@ export const home: Page = ({ config, page, shown }) => {
       h("div", { class: "heist-text" },
         h("h2", { class: "title", "data-title": true }, "Go on, try to steal it"),
         h("p", { class: "lead" }, "Make a payment, then change $20 to $2,000. Our site really sends the forgery to Stellar, and the contract decides."),
-        h("div", { class: "row" }, h("a", { class: "button big", href: begin.href }, "Try to cheat"),
+        h("div", { class: "row" }, h("a", { class: "button big", href: start.href }, "Try to cheat"),
           config.examples.refused && h("a", { class: "button quiet big", href: config.examples.refused, target: "_blank", rel: "noreferrer" }, "See a real refusal"))),
       h("div", { class: "ticket" },
         h("p", { class: "soft" }, "Maria pays Joanne"),
@@ -78,30 +113,54 @@ export const home: Page = ({ config, page, shown }) => {
         h("div", { class: "stamped" }, "Refused"))),
 
     h("section", { class: "numbers", "data-rise": true },
-      h("div", {}, h("p", { class: "huge" }, h("span", { "data-count": "5" }, "5"), "s"), h("p", { class: "soft" }, "for Stellar to move the money, measured on the test network")),
+      h("div", {}, h("p", { class: "huge" }, h("span", { "data-count": "5" }, "5"), "s"), h("p", { class: "soft" }, "is typical for the money to arrive once you approve")),
       h("div", {}, h("p", { class: "huge" }, "$0"), h("p", { class: "soft" }, "in fees for you. We pay what the network charges")),
       h("div", {}, h("p", { class: "huge" }, "0"), h("p", { class: "soft" }, "apps for the other person to install"))),
 
-    h("section", { class: "last" }, rings(),
-      h("h2", { class: "title", "data-title": true }, "Send your first email"),
-      h("p", { class: "lead" }, "Open an account with your fingerprint and get $50 in test dollars."),
-      h("a", { class: "button big white", href: begin.href }, begin.text)),
+    h("section", { class: "asked" },
+      h("h2", { class: "title", "data-title": true }, "Good questions"),
+      h("div", { class: "answers", "data-rise": true }, QUESTIONS.map(([q, a]) => h("details", { name: "asked" }, h("summary", {}, q, h("i", { "aria-hidden": "true" })), h("p", {}, a))))),
 
-    h("footer", {}, h("span", { class: "brand" }, icons.logo(), "Inbux"),
-      h("p", { class: "small soft" }, "Test network only. The dollars here are not real money."),
-      h("nav", { class: "row", "aria-label": "Footer" }, h("a", { href: "/practice" }, "Practice mode"), h("a", { href: "/recover" }, "Lost passkey"))));
+    h("footer", { class: "foot" }, rings(),
+      h("div", { class: "foot-top" },
+        h("div", { class: "foot-call" }, h("h2", { class: "title", "data-title": true }, "Your next payment is one email away"),
+          h("a", { class: "button big white", href: start.href }, start.text)),
+        h("nav", { "aria-label": "Footer" },
+          h("div", {}, h("h3", {}, "Inbux"), h("a", { href: "#how" }, "How it works"), h("a", { href: "#safety" }, "Safety"), h("a", { href: "#cheat" }, "Try to cheat")),
+          h("div", {}, h("h3", {}, "Your account"), h("a", { href: start.href }, start.text), h("a", { href: "/account" }, "Sign in"), h("a", { href: "/recover" }, "Lost my passkey")))),
+      h("div", { class: "word", role: "img", "aria-label": "Inbux" }, [..."INBUX"].map((c) => h("span", { "aria-hidden": "true" }, h("i", {}, c, c === "U" && coin()))))));
 
-  shown(() => void draw().catch(() => canvas.remove()));
+  shown(() => void draw());
   const draw = async () => {
-    const scroll = { progress: 0 };
+    fitWord(node.querySelector(".word")!, page);
     // The words do not wait for the 3D graphics, and the page works without either.
-    import("../motion.ts").then((m) => m.animate(node, page, scroll)).catch((e) => {
+    import("../motion.ts").then((m) => m.animate(node, page)).catch((e) => {
       console.error(e);
-      node.querySelector(".hero")!.classList.remove("wait");
+      top.node.classList.remove("wait");
     });
-    const { start } = await import("../scene.ts");
-    await document.fonts.load("800 20px Onest");
-    if (!page.aborted) start(canvas, page, still, scroll);
+    const graphics = import("../scene.ts").then(async ({ start }) => {
+      await document.fonts.load("800 20px Onest");
+      if (!page.aborted) {
+        top.scene.born = performance.now();
+        start(top.canvas, page, still, top.scene);
+      }
+    }).catch(() => top.canvas.remove());
+    await graphics;
+    await top.begin(page);
   };
   return node;
 };
+
+/** Makes the name exactly as wide as the page. */
+function fitWord(word: HTMLElement, page: AbortSignal) {
+  const fit = () => {
+    const now = parseFloat(getComputedStyle(word).fontSize);
+    const letters = [...word.children].reduce((sum, el) => sum + el.getBoundingClientRect().width, 0);
+    const room = word.parentElement!.clientWidth - 2 * Math.max(16, innerWidth * 0.02);
+    if (letters) word.style.fontSize = `${(now * room) / letters}px`;
+  };
+  const watch = new ResizeObserver(fit);
+  watch.observe(word.parentElement!);
+  document.fonts.ready.then(fit);
+  page.addEventListener("abort", () => watch.disconnect());
+}

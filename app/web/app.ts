@@ -47,7 +47,7 @@ export function go(path: string) {
 function shell(config: Config): HTMLElement {
   const main = h("div", {});
   document.querySelector("#app")!.replaceChildren(
-    ...(practice() ? [h("p", { class: "notice" }, "Practice mode: the mailbox is simulated and the dollars are test money. ", h("a", { href: "/" }, "Leave"))] : []),
+    ...(practice() ? [h("p", { class: "notice" }, "Practice mode: the mailbox on this page stands in for Gmail. ", h("a", { href: "/" }, "Leave"))] : []),
     h("header", { class: "bar" },
       h("a", { class: "brand", href: practice() ? "/practice" : "/" }, icons.logo(), "Inbux"),
       h("nav", { class: "links", "aria-label": "Sections" }, h("a", { href: "#how" }, "How it works"), h("a", { href: "#safety" }, "Safety"), h("a", { href: "#cheat" }, "Try to cheat")),

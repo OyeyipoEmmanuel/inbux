@@ -48,7 +48,7 @@ export const account: Page = async ({ config, redraw }) => {
     const known = /^[^@\s]+@gmail\.com$/i.test(who) || /^(?:[GC][A-Z2-7]{55}|M[A-Z2-7]{68})$/i.test(who);
     error.textContent = !/^\d+(\.\d{1,7})?$/.test(n) || Number(n) === 0 ? "Enter an amount, like 20 or 20.50."
       : !known ? "Enter a Gmail address or a Stellar address." : "";
-    if (!error.textContent) compose(config.address, `Send ${n} USDC to ${who}`, a.address);
+    if (!error.textContent) compose(config.address, `Send $${n} to ${who}`, a.address);
   };
   const cancelled = (now: number, r: Account["activity"][number]) => r.status === "waiting" && now > r.time + 3600;
   const now = Date.now() / 1000;
@@ -66,7 +66,7 @@ export const account: Page = async ({ config, redraw }) => {
       }, "danger")),
     h("section", { class: "wallet" }, rings(), h("p", {}, "Your money"),
       h("h1", { class: "balance", "aria-label": `Balance ${a.balance}` }, rolling(a.balance)),
-      action("Add $50 in test dollars", "Adding…", async () => { await post("/account/add"); redraw(); }, "white")),
+      action("Add $50", "Adding…", async () => { await post("/account/add"); redraw(); }, "white")),
     h("section", { class: "card stack" }, h("h2", {}, "Send money"),
       h("form", { class: "send-form", onsubmit: write },
         h("label", {}, "Dollars", amount), h("label", {}, "To", to), error,

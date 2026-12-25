@@ -32,7 +32,7 @@ export function mailbox(address: string) {
         l.parts.button && h("a", { class: "button", href: new URL(l.parts.button.url).pathname }, l.parts.button.text))));
   };
   const button = h("button", { type: "submit" }, "Send");
-  subject = h("input", { name: "subject", autocomplete: "off", maxlength: "200", placeholder: "Send 20 USDC to name@gmail.com" });
+  subject = h("input", { name: "subject", autocomplete: "off", maxlength: "200", placeholder: "Send $20 to name@gmail.com" });
   const send = async (e: Event) => {
     e.preventDefault();
     if (!subject!.value.trim()) return;

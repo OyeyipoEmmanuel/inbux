@@ -37,8 +37,14 @@ const send = () => button("Send").click();
 
 try {
   await page.goto(base);
-  await heading("Your email is now your money account");
-  await page.waitForTimeout(2500);
+  await heading("Send money from your Gmail");
+  // The page sends one email by itself, then the visitor sends another.
+  await page.getByText("you@gmail.com sent you $20").waitFor();
+  await button("Send again").waitFor();
+  await page.getByLabel("Amount in dollars").fill("35");
+  await page.getByLabel("Gmail name").fill("ada");
+  await button("Send again").click();
+  await page.getByText("you@gmail.com sent you $35").waitFor();
   await done("home page", "1-home");
 
   await page.goto(`${base}/practice`);
@@ -54,7 +60,7 @@ try {
   await button("See my account").click();
   await heading("Balance $50");
   await done("signed in: $50");
-  await button("Add $50 in test dollars").click();
+  await button("Add $50").click();
   await heading("Balance $100");
   await done("added money: $100");
 
@@ -118,10 +124,15 @@ try {
   await done("cancelled");
 
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const [path, name, title] of [["/", "home", /^Your email/], ["/practice/account", "account", /^Balance/]] as const) {
+  for (const [path, name, title] of [["/", "home", /^Send money/], ["/practice/account", "account", /^Balance/]] as const) {
     await page.goto(base + path);
     await heading(title);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${path} is too wide for a phone`);
+    const outside = await page.evaluate(() => [...document.querySelectorAll("h1, h2")].filter((e) => {
+      const r = e.getBoundingClientRect();
+      return r.left < 0 || r.right > innerWidth;
+    }).map((e) => e.textContent));
+    assert.deepEqual(outside, [], "titles outside the screen");
     await done(`${path} fits a phone`, `phone-${name}`);
   }
   await page.setViewportSize({ width: 1280, height: 900 });

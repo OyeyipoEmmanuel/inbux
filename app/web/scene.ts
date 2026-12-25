@@ -1,4 +1,4 @@
-/** The 3D envelope on the home page. Coins fly into it as the page scrolls. */
+/** The 3D envelope on the home page. Coins fly into it, it closes, and it flies to the inbox. */
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
@@ -111,21 +111,26 @@ function envelope() {
     ...Array(4).fill(paper),
     new THREE.MeshPhysicalMaterial({
       roughness: 0.6,
-      map: picture(1160, 800, (c) => {
-        c.fillStyle = "#fff";
-        c.fillRect(0, 0, 1160, 800);
-        c.fillStyle = "#5b6178";
-        c.font = "500 58px Onest, sans-serif";
-        c.fillText("Maria sent you", 90, 130);
-        c.fillStyle = "#0c0f1f";
-        c.font = "800 250px Onest, sans-serif";
-        c.fillText("$20", 78, 365);
-      }),
     }),
     paper,
   ]);
   group.add(back, pocket, flap, letter);
-  return { group, flap, letter };
+  const write = (amount: string) => {
+    const page = (letter.material as THREE.MeshPhysicalMaterial[])[4]!;
+    page.map?.dispose();
+    page.map = picture(1160, 800, (c) => {
+      c.fillStyle = "#fff";
+      c.fillRect(0, 0, 1160, 800);
+      c.fillStyle = "#4c5472";
+      c.font = "600 62px Onest, sans-serif";
+      c.fillText("You sent", 90, 130);
+      c.fillStyle = "#0c0f1f";
+      c.font = `800 ${amount.length > 4 ? 190 : 250}px Onest, sans-serif`;
+      c.fillText(amount, 78, 365);
+    });
+    page.needsUpdate = true;
+  };
+  return { group, flap, letter, write };
 }
 
 const smooth = (from: number, to: number, x: number) => {
@@ -134,8 +139,13 @@ const smooth = (from: number, to: number, x: number) => {
 };
 
 export interface Scene {
-  /** 0 is the start of the page, 1 is when every coin is inside. */
+  /** 0 is an open envelope, 1 is when every coin is inside and it is closed. */
   progress: number;
+  /** 0 is in the middle, 1 is inside the other person's inbox. */
+  fly: number;
+  /** When this envelope appeared. Setting it to now makes a new one arrive. */
+  born: number;
+  amount: string;
 }
 
 export function start(canvas: HTMLCanvasElement, page: AbortSignal, still: boolean, state: Scene) {
@@ -182,15 +192,17 @@ export function start(canvas: HTMLCanvasElement, page: AbortSignal, still: boole
 
   const pointer = { x: 0, y: 0 };
   let [turnX, turnY, eased, visible, last] = [0, 0, 0, true, 0];
-  const born = performance.now();
+  let written = "";
 
   const draw = (now: number) => {
-    const time = still ? 0 : (now - born) / 1000;
-    const appear = still ? 1 : time;
+    const time = still ? 0 : now / 1000;
+    const appear = still ? 9 : (now - state.born) / 1000;
+    if (written !== state.amount) mail.write((written = state.amount));
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
     const follow = still ? 1 : 1 - Math.exp(-dt * 7);
-    eased += (state.progress - eased) * follow;
+    // A new envelope starts open at once.
+    eased = state.progress === 0 ? 0 : eased + (state.progress - eased) * follow * 2;
     turnX += (pointer.y * 0.14 - turnX) * follow;
     turnY += (pointer.x * 0.24 - turnY) * follow;
 
@@ -203,7 +215,7 @@ export function start(canvas: HTMLCanvasElement, page: AbortSignal, still: boole
       const drop = smooth(0.58, 1, into);
       const mix = (a: number, b: number, t: number) => a + (b - a) * t;
       object.position.set(
-        mix(home.x * arrive, (i - 2.5) * 0.2, lift), mix(home.y * arrive + bob, 1.8, lift) - drop * 2.1, mix(home.z, 0.06, smooth(0.72, 1, lift)));
+        mix(home.x * arrive * (camera.aspect > 1.6 ? 0.88 : 1), (i - 2.5) * 0.2, lift), mix(home.y * arrive + bob, 1.8, lift) - drop * 2.1, mix(home.z, 0.06, smooth(0.72, 1, lift)));
       const loose = 1 - lift;
       object.rotation.set(Math.sin(time * 0.7 + i) * 0.16 * loose, (lean + Math.sin(time * 0.5 + i * 2) * 0.3) * loose + lift * Math.PI * 2, lean * 0.4 * loose);
       object.scale.setScalar(size * arrive * (1 - lift * 0.6));
@@ -217,7 +229,14 @@ export function start(canvas: HTMLCanvasElement, page: AbortSignal, still: boole
     mail.letter.position.set(0, 0.78 * opening * (1 - smooth(0.62, 0.82, eased)) - 0.03, -0.03);
     mail.group.scale.setScalar(0.86 + 0.14 * opening);
     world.rotation.set(0.1 + turnX - close * 0.1, -0.3 + turnY + close * 0.3 + Math.sin(time * 0.4) * 0.03, 0.05 - close * 0.05);
-    world.position.y = -0.3 + Math.sin(time * 0.8) * 0.05 + close * 0.2;
+    // To the inbox: beside it on wide screens, below it on narrow ones.
+    const fly = smooth(0, 1, state.fly);
+    const wide = camera.aspect > 1.6;
+    world.position.x = wide ? fly * 4.9 : 0;
+    world.position.y = -0.3 + Math.sin(time * 0.8) * 0.05 + close * 0.2 + (wide ? Math.sin(fly * Math.PI) * 0.9 : fly * -3.4);
+    world.rotation.z -= Math.sin(fly * Math.PI) * 0.35;
+    world.scale.setScalar(1 - fly * 0.66);
+    world.visible = state.fly < 1;
     renderer.render(scene, camera);
   };
 
@@ -228,7 +247,7 @@ export function start(canvas: HTMLCanvasElement, page: AbortSignal, still: boole
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     // Fits the widest piece whatever the shape of the window.
-    camera.position.z = Math.max(11.4, 11.6 / camera.aspect);
+    camera.position.z = camera.aspect > 1.6 ? 11.4 : Math.max(9.6, 11.4 / camera.aspect);
     camera.updateProjectionMatrix();
     if (still) draw(0);
   };
