@@ -52,6 +52,10 @@ export const rings = () =>
   svg("svg", { class: "rings", viewBox: "0 0 800 800", fill: "none", stroke: "currentColor", "aria-hidden": "true" },
     ...Array.from({ length: 9 }, (_, i) => svg("circle", { class: "ring", cx: "400", cy: "400", r: String(70 + i * 40) })));
 
+/** A person's first letter, always in the same colour for the same person. */
+export const face = (who: string) =>
+  h("span", { class: `face tone${[...who].reduce((n, c) => n + c.charCodeAt(0), 0) % 4}`, "aria-hidden": "true" }, who[0]!.toUpperCase());
+
 export interface CardProps {
   from: string;
   to: string;

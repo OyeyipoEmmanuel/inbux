@@ -1,6 +1,6 @@
 /** The practice mailbox: stands in for Gmail so anyone can try Inbux without sending real email. */
 import { box, get, post } from "./api.ts";
-import { h } from "./ui.ts";
+import { h, icons } from "./ui.ts";
 
 interface Letter { to: string; subject: string; time: number; parts: { title: string; lines: string[]; button?: { text: string; url: string } } }
 
@@ -51,7 +51,7 @@ export function mailbox(address: string) {
   refresh().catch(() => {});
   const timer = setInterval(() => (panel.isConnected ? refresh().catch(() => {}) : clearInterval(timer)), 2500);
   const panel = h("aside", { class: "card mailbox", "aria-label": "Practice mailbox" },
-    h("header", {}, h("h2", {}, "Practice mailbox"), h("p", { class: "small soft" }, "Stands in for Gmail. No real email is sent.")),
+    h("header", {}, icons.mail(), h("div", {}, h("h2", {}, "Practice mailbox"), h("p", { class: "small" }, "Stands in for Gmail. No real email is sent."))),
     h("form", { onsubmit: send },
       h("p", { class: "small" }, "From: ", from, h("br"), `To: ${address}`),
       h("label", {}, "Subject", subject), h("div", {}, button), status),

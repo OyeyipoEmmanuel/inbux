@@ -71,7 +71,7 @@ try {
   const forged = await email(maria, "Send 5 USDC to a@gmail.com", (raw) => raw.replace("Send 5 ", "Send 50 "));
   assert.equal(forged.letters.length, 0, "forged emails get no answer");
   assert.match((await email(maria, "Send 500 USDC to a@gmail.com")).outcome, /less than \$500/);
-  assert.match((await email(maria, "hello")).letters[0]!.text, /Send 20 USDC to/);
+  assert.match((await email(maria, "hello")).letters[0]!.text, /Send \$20 to/);
 
   const asked = await email(maria, `Send 20 USDC to ${joanne.address}`);
   assert.equal(asked.outcome, "pay: waiting");

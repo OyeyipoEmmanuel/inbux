@@ -1,4 +1,4 @@
-/** Drawings for the home page. */
+/** Drawings for the home page and the account page. */
 import { svg } from "./ui.ts";
 
 const shape = (tag: string, props: Record<string, string>) => svg(tag, props);
@@ -61,3 +61,18 @@ export const wordsToKeep = () => thing("Twelve secret words to keep",
 export const coin = () => svg("svg", { class: "drop", viewBox: "0 0 100 100", "aria-hidden": "true" },
   dot(50, 50, 50, "#e09a00"), dot(50, 48, 47, GOLD), dot(50, 48, 36, "none", { stroke: "#e09a00", "stroke-width": "4" }),
   line("M61 37c-3-5-7-7-12-7-7 0-12 4-12 9 0 12 25 6 25 18 0 6-5 10-13 10-6 0-11-3-13-8M50 23v50", "#7a4300", 6));
+
+/** An open envelope with coins in it. `.newest` is the coin that falls in when money arrives. */
+export function purse() {
+  const money = (x: number, y: number, size: number, more: Record<string, string> = {}) => {
+    const c = coin();
+    for (const [k, v] of Object.entries({ class: "", x: `${x}`, y: `${y}`, width: `${size}`, height: `${size}`, ...more })) c.setAttribute(k, v);
+    return c;
+  };
+  return svg("svg", { class: "purse", viewBox: "0 0 300 270", "aria-hidden": "true" },
+    path("M20 112 136 18q14-10 28 0l116 94z", "#0f27ad"),
+    box(20, 104, 260, 158, 20, "#1330c9"),
+    money(52, 66, 88), money(158, 74, 84), money(104, 40, 92, { class: "newest" }),
+    path("M20 112l116 84q14 10 28 0l116-84v130a20 20 0 0 1-20 20H40a20 20 0 0 1-20-20z", "#dfe5ff"),
+    line("M34 252l84-66M266 252l-84-66", "#c3cdfb", 4));
+}

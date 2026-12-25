@@ -132,7 +132,7 @@ export class Service {
     const { inbux, prover, store, pepper, url } = this.o;
     const id = Buffer.from(sender.id, "hex");
     if (r.kind === "unknown") {
-      throw new Problem('Write the whole request in the subject, like this: Send 20 USDC to name@gmail.com');
+      throw new Problem('Write the whole request in the subject, like this: Send $20 to name@gmail.com');
     }
     const account = await inbux.read("account", { id });
 
@@ -433,7 +433,7 @@ export class Service {
     }
     await this.reply(r, "Your account is open", [
       ...lines,
-      `To pay someone, email ${address} with a subject like: Send 20 USDC to name@gmail.com`,
+      `To pay someone, email ${address} with a subject like: Send $20 to name@gmail.com`,
       `Keep this recovery code. With it you can use your money even if Inbux disappears: ${sender.code}`,
     ], { text: "Open Inbux", url });
   }

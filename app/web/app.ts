@@ -73,6 +73,7 @@ async function draw() {
   if (page.aborted) return;
   const landing = path === "" || path === "/";
   document.body.classList.toggle("landing", landing && !practice());
+  document.body.classList.toggle("inside", path === "/account");
   // Pages arrive once; redrawing the same page stays still.
   if (last !== location.pathname && content instanceof HTMLElement) {
     content.classList.add("enter");
