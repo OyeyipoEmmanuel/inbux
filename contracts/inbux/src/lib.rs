@@ -171,10 +171,10 @@ pub struct GmailKeyChanged {
 }
 
 #[contract]
-pub struct MailPay;
+pub struct Inbux;
 
 #[contractimpl]
-impl MailPay {
+impl Inbux {
     pub fn __constructor(e: Env, setup: Setup) -> Result<(), Error> {
         if TokenClient::new(&e, &setup.token).decimals() != subject::DECIMALS {
             return Err(Error::BadSetup);

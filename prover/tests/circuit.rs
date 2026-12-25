@@ -1,6 +1,6 @@
 use ark_bls12_381::Fr;
 use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystem, OptimizationGoal};
-use mailpay_prover::{circuit::*, identity, witness::prepare};
+use inbux_prover::{circuit::*, identity, witness::prepare};
 
 fn email(from: &str, subject: &str) -> Vec<u8> {
     format!(

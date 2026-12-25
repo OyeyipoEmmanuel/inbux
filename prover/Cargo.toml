@@ -1,5 +1,5 @@
 [package]
-name = "mailpay-prover"
+name = "inbux-prover"
 version = "0.1.0"
 edition = "2021"
 description = "Proves what a DKIM-signed email says without revealing who sent it"

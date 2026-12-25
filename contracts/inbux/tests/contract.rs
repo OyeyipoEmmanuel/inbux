@@ -1,6 +1,6 @@
 mod world;
-use mailpay::Error;
-use mailpay_prover::circuit::Kind;
+use inbux::Error;
+use inbux_prover::circuit::Kind;
 use soroban_sdk::{testutils::Address as _, Address, BytesN};
 use world::*;
 
@@ -279,10 +279,10 @@ fn withdrawals_go_only_where_the_email_says() {
     assert_eq!(w.balance(MARIA), 50 * USDC);
 }
 
-/// Runs the built contract, as the network would. Build it first and set MAILPAY_WASM.
+/// Runs the built contract, as the network would. Build it first and set INBUX_WASM.
 #[test]
 fn cost_of_a_payment() {
-    let Ok(path) = std::env::var("MAILPAY_WASM") else { return println!("skipped: MAILPAY_WASM is not set") };
+    let Ok(path) = std::env::var("INBUX_WASM") else { return println!("skipped: INBUX_WASM is not set") };
     let wasm = std::fs::read(path).unwrap();
     let w = World::with(|e, setup| e.register(&wasm[..], (setup,)));
     w.open_with(MARIA, 50);

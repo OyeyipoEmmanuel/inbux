@@ -1,7 +1,7 @@
 //! `setup <dir>` makes the proving keys. `serve <dir>` answers one JSON request per line.
 use ark_bls12_381::Fr;
 use ark_ff::PrimeField;
-use mailpay_prover::{circuit::*, identity, proving, witness::prepare};
+use inbux_prover::{circuit::*, identity, proving, witness::prepare};
 use rand::{rngs::OsRng, RngCore};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -105,6 +105,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("{}", hex(&b));
             Ok(())
         }
-        _ => Err("usage: mailpay-prover setup|serve [dir] | pepper".into()),
+        _ => Err("usage: inbux-prover setup|serve [dir] | pepper".into()),
     }
 }

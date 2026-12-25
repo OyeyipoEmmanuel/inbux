@@ -1,5 +1,5 @@
 [package]
-name = "mailpay"
+name = "inbux"
 version = "0.1.0"
 edition = "2021"
 publish = false
@@ -13,7 +13,7 @@ soroban-sdk = "30"
 
 [dev-dependencies]
 soroban-sdk = { version = "30", features = ["testutils"] }
-mailpay-prover = { path = "../../prover" }
+inbux-prover = { path = "../../prover" }
 ark-bls12-381 = "0.5"
 ark-ff = "0.5"
 base64 = "0.22"

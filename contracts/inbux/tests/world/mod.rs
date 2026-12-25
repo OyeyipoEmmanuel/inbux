@@ -3,8 +3,8 @@
 use ark_bls12_381::Fr;
 use ark_ff::PrimeField;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use mailpay::{Account, Approval, Email, MailPay, MailPayClient, Proof, Setup, VerifyingKey};
-use mailpay_prover::{
+use inbux::{Account, Approval, Email, Inbux, InbuxClient, Proof, Setup, VerifyingKey};
+use inbux_prover::{
     circuit::{to_hex, Kind},
     identity, proving,
     witness::prepare,
@@ -101,14 +101,14 @@ pub fn command(name: &str, key: &SigningKey) -> String {
 
 pub struct World {
     pub e: Env,
-    pub c: MailPayClient<'static>,
+    pub c: InbuxClient<'static>,
     pub token: TokenClient<'static>,
     pub bank: Address,
 }
 
 impl World {
     pub fn new() -> Self {
-        Self::with(|e, setup| e.register(MailPay, (setup,)))
+        Self::with(|e, setup| e.register(Inbux, (setup,)))
     }
     pub fn with(register: impl FnOnce(&Env, Setup) -> Address) -> Self {
         let e = Env::default();
@@ -145,7 +145,7 @@ impl World {
             own_key: vk(Kind::Own),
         };
         let id = register(&e, setup);
-        Self { c: MailPayClient::new(&e, &id), token: TokenClient::new(&e, &asset.address()), e, bank }
+        Self { c: InbuxClient::new(&e, &id), token: TokenClient::new(&e, &asset.address()), e, bank }
     }
     pub fn bytes(&self, b: &[u8]) -> Bytes {
         Bytes::from_slice(&self.e, b)

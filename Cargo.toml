@@ -1,5 +1,5 @@
 [workspace]
-members = ["contracts/mailpay", "prover"]
+members = ["contracts/inbux", "prover"]
 resolver = "2"
 
 [profile.release]

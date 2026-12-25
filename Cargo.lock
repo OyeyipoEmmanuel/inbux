@@ -1093,6 +1093,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
 
 [[package]]
+name = "inbux"
+version = "0.1.0"
+dependencies = [
+ "ark-bls12-381",
+ "ark-ff",
+ "base64 0.22.1",
+ "inbux-prover",
+ "p256",
+ "rand",
+ "rsa",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "inbux-prover"
+version = "0.1.0"
+dependencies = [
+ "ark-bls12-381",
+ "ark-crypto-primitives",
+ "ark-ec",
+ "ark-ff",
+ "ark-groth16",
+ "ark-r1cs-std",
+ "ark-relations",
+ "ark-serialize",
+ "ark-snark",
+ "ark-std",
+ "rand",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "indexmap"
 version = "1.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1319,39 +1352,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "mailpay"
-version = "0.1.0"
-dependencies = [
- "ark-bls12-381",
- "ark-ff",
- "base64 0.22.1",
- "mailpay-prover",
- "p256",
- "rand",
- "rsa",
- "soroban-sdk",
-]
-
-[[package]]
-name = "mailpay-prover"
-version = "0.1.0"
-dependencies = [
- "ark-bls12-381",
- "ark-crypto-primitives",
- "ark-ec",
- "ark-ff",
- "ark-groth16",
- "ark-r1cs-std",
- "ark-relations",
- "ark-serialize",
- "ark-snark",
- "ark-std",
- "rand",
- "serde",
- "serde_json",
 ]
 
 [[package]]
