@@ -7,16 +7,16 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { Inbux, type Approval } from "../src/contract.ts";
 import { readJson, secret, type Deployment } from "../src/files.ts";
-import { api } from "../src/http.ts";
+import { site } from "../src/http.ts";
 import type { Letter } from "../src/letters.ts";
 import { Prover } from "../src/prover.ts";
 import { Service } from "../src/service.ts";
 import { Store } from "../src/store.ts";
-import { SimulatedGmail, SimulatedPhone } from "./simulated.ts";
+import { SimulatedGmail, SimulatedPhone } from "../src/simulated.ts";
 
 const missing = () => { throw new Error("Run `npm run deploy -- simulated` first"); };
 const relayer = Keypair.fromSecret(secret("relayer", missing));
-const inbux = await Inbux.connect(readJson<Deployment>("deployments/simulated.json"), relayer);
+const inbux = await Inbux.connect(readJson<Deployment>("deployments/localhost/simulated.json"), relayer);
 const gmail = new SimulatedGmail();
 const prover = new Prover();
 await prover.ready;
@@ -26,10 +26,11 @@ const service = new Service({
   inbux, prover, store, pepper: secret("pepper", missing), url: "https://inbux.app", address: "pay@inbux.app",
   send: async (l) => letters.push(l), lookup: gmail.lookup,
 });
-const server = api(service, store, "pay@inbux.app").listen(0);
-const base = `http://localhost:${(server.address() as AddressInfo).port}/api`;
+const world = { service, store, address: "pay@inbux.app", open: true };
+const server = site(undefined, world, "http://localhost").listen(0);
+const base = `http://localhost:${(server.address() as AddressInfo).port}/api/practice`;
 const post = async (path: string, body: object) => {
-  const r = await fetch(base + path, { method: "POST", body: JSON.stringify(body) });
+  const r = await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   return { ...((await r.json()) as any), status: r.status };
 };
 
@@ -62,7 +63,7 @@ const balance = async (p: Person) => {
 
 try {
   assert.equal((await email(maria, `Send 20 USDC to ${joanne.address}`)).outcome.slice(0, 6), "failed");
-  const { open } = await post("/passkeys", { passkey: maria.phone.passkey.toString("base64url") });
+  const { open } = await post("/passkeys", { passkey: maria.phone.passkey.toString("base64url"), credential: "bWFyaWE" });
   const opened = await email(maria, open);
   assert.equal(opened.outcome, "open: done");
   assert.match(opened.letters[0]!.text, /\$50 in test dollars/);
@@ -94,7 +95,7 @@ try {
   const replay = await service.receive(gmailRaw!);
   assert.equal(replay, "ignored: seen before");
 
-  const link = await post("/passkeys", { passkey: joanne.phone.passkey.toString("base64url") });
+  const link = await post("/passkeys", { passkey: joanne.phone.passkey.toString("base64url"), credential: "am9hbm5l" });
   const joined = await email(joanne, link.open);
   assert.match(joined.letters[0]!.text, /You received \$20 from maria/);
   assert.deepEqual([await balance(maria), await balance(joanne)], [30, 70]);

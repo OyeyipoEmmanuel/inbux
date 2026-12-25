@@ -3,13 +3,13 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { accountCommand, emailArgument, Inbux, type Result } from "../src/contract.ts";
 import { readJson, secret, writeJson, type Deployment } from "../src/files.ts";
 import { Prover } from "../src/prover.ts";
-import { SimulatedGmail, SimulatedPhone } from "./simulated.ts";
+import { SimulatedGmail, SimulatedPhone } from "../src/simulated.ts";
 
 const DOLLAR = 10_000_000n;
 const missing = () => { throw new Error("Run `npm run deploy` first"); };
 const relayer = Keypair.fromSecret(secret("relayer", missing));
 const pepper = secret("pepper", missing);
-const inbux = await Inbux.connect(readJson<Deployment>("deployments/simulated.json"), relayer);
+const inbux = await Inbux.connect(readJson<Deployment>("deployments/localhost/simulated.json"), relayer);
 const gmail = new SimulatedGmail();
 const prover = new Prover();
 await prover.ready;

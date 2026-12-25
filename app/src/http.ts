@@ -1,10 +1,27 @@
-/** The website's API. */
-import { createServer, type IncomingMessage } from "node:http";
+/** The website: its files and its API. Everything under /practice is the practice mode. */
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { accountCommand, type Approval } from "./contract.ts";
-import { Problem, type Service } from "./service.ts";
+import type { Practice } from "./practice.ts";
+import { Problem, type Cheat, type Service } from "./service.ts";
+import { Limiter, Sessions } from "./session.ts";
 import type { Store } from "./store.ts";
+import { website } from "./website.ts";
 
-async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
+export interface World {
+  service: Service;
+  store: Store;
+  /** The address people write to. */
+  address: string;
+  /** Whether emails can arrive. */
+  open: boolean;
+  practice?: Practice;
+}
+
+type Body = Record<string, unknown>;
+
+async function body(req: IncomingMessage): Promise<Body> {
+  // Other websites cannot send this type without asking first.
+  if (!req.headers["content-type"]?.startsWith("application/json")) throw new Problem("Send JSON.");
   const parts: Buffer[] = [];
   let size = 0;
   for await (const part of req) {
@@ -23,44 +40,143 @@ function bytes(value: unknown, shortest: number, longest = shortest): Buffer {
   if (b.length < shortest || b.length > longest) throw new Problem("A field has the wrong length.");
   return b;
 }
-
-function approval(b: Record<string, unknown>): Approval {
+const signed = (b: Body) => ({
+  authenticatorData: bytes(b.authenticatorData, 37, 1024),
+  clientData: bytes(b.clientData, 1, 1024),
+  signature: bytes(b.signature, 64),
+});
+function approval(b: Body): Approval {
+  const { authenticatorData, clientData, signature } = signed(b);
   if (!Number.isSafeInteger(b.expires) || (b.expires as number) < 0) throw new Problem("expires must be a time.");
-  return {
-    authenticator_data: bytes(b.authenticatorData, 37, 1024),
-    client_data: bytes(b.clientData, 1, 1024),
-    signature: bytes(b.signature, 64),
-    expires: BigInt(b.expires as number),
+  return { authenticator_data: authenticatorData, client_data: clientData, signature, expires: BigInt(b.expires as number) };
+}
+
+const BOX = /^[0-9a-f]{16}$/;
+const CHEATS = ["amount", "recipient", "again"];
+
+function api(world: World, origin: string, cookie: string) {
+  const { service, store, practice } = world;
+  const sessions = new Sessions(origin);
+  const limits = { visitor: new Limiter(120), cheats: new Limiter(10), allCheats: new Limiter(300), dollars: new Limiter(3), mail: new Limiter(300) };
+  const allow = (limiter: Limiter, key: string) => {
+    if (!limiter.allow(key)) throw new Problem("That is a lot of tries. Please wait an hour.");
+  };
+  const setCookie = (res: ServerResponse, token: string, seconds: number) =>
+    res.setHeader("set-cookie", `${cookie}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${origin.startsWith("https:") ? "; Secure" : ""}`);
+
+  return async (req: IncomingMessage, res: ServerResponse, path: string[]): Promise<object | undefined> => {
+    const [what, id, verb] = path as [string?, string?, string?];
+    const token = req.headers.cookie?.match(new RegExp(`(?:^|; )${cookie}=([\\w-]+)`))?.[1];
+    const me = () => {
+      const address = sessions.who(token);
+      if (!address) throw new Problem("Please sign in.");
+      return address;
+    };
+    if (req.method === "POST") allow(limits.visitor, req.socket.remoteAddress ?? "");
+
+    switch (`${req.method} ${what}${id ? "/:id" : ""}${verb ? "/" + verb : ""}`) {
+      case "GET config":
+        return { address: world.address, open: world.open };
+
+      case "POST passkeys": {
+        const b = await body(req);
+        const passkey = bytes(b.passkey, 65);
+        const open = accountCommand("open", passkey);
+        store.addPasskey(open.slice(-32), passkey, bytes(b.credential, 1, 1023).toString("base64url"));
+        return { open, recover: accountCommand("recover", passkey) };
+      }
+      case "GET passkeys/:id":
+        return { open: store.opened(id!) };
+
+      case "POST challenge":
+        return { challenge: sessions.challenge() };
+      case "POST session": {
+        const b = await body(req);
+        const known = store.passkeyOf(bytes(b.credential, 1, 1023).toString("base64url"));
+        const passkey = known && store.passkey(known.code)!.passkey;
+        if (!known || !passkey) throw new Problem("We do not know that passkey. Open an account first.");
+        if (!sessions.check(passkey, signed(b))) throw new Problem("That did not work. Please try again.");
+        if (!(await service.controls(known.address, passkey))) throw new Problem("That passkey does not control an account.");
+        setCookie(res, sessions.start(known.address), 24 * 60 * 60);
+        return { address: known.address };
+      }
+      case "POST session/:id":
+        if (id !== "end") return;
+        if (token) sessions.end(token);
+        setCookie(res, "", 0);
+        return {};
+
+      case "GET account":
+        return service.account(me());
+      case "POST account/:id":
+        if (id !== "add") return;
+        allow(limits.dollars, me());
+        return service.addTestDollars(me());
+      case "GET gifts/:id":
+        return service.takeBackView(me(), id!);
+      case "POST gifts/:id":
+        return service.takeBack(me(), id!, approval(await body(req)));
+
+      case "GET requests/:id":
+        return service.view(id!);
+      case "POST requests/:id/approve":
+        return service.approve(id!, approval(await body(req)));
+      case "POST requests/:id/cheat": {
+        const { how } = await body(req);
+        if (!CHEATS.includes(how as string)) throw new Problem("Unknown kind of cheating.");
+        allow(limits.cheats, id!);
+        allow(limits.allCheats, "");
+        return service.cheat(id!, how as Cheat);
+      }
+
+      case "GET box/:id":
+        if (!practice || !BOX.test(id!)) return;
+        return { ...practice.addresses(id!), letters: practice.read(id!) };
+      case "POST box/:id": {
+        if (!practice || !BOX.test(id!)) return;
+        const { subject } = await body(req);
+        if (typeof subject !== "string" || subject.length > 200 || !/^[\x20-\x7e]*$/.test(subject)) {
+          throw new Problem("Use a short subject with plain letters.");
+        }
+        allow(limits.mail, "");
+        return { outcome: await service.receive(practice.write(id!, subject)) };
+      }
+    }
   };
 }
 
-export function api(service: Service, store: Store, address: string) {
-  const answer = async (req: IncomingMessage): Promise<object | undefined> => {
-    const [, root, what, id, verb] = new URL(req.url!, "http://x").pathname.split("/");
-    const route = `${req.method} ${root}/${what}${id ? "/:id" : ""}${verb ? "/" + verb : ""}`;
-    switch (route) {
-      case "POST api/passkeys": {
-        const passkey = bytes((await body(req)).passkey, 65);
-        const open = accountCommand("open", passkey);
-        store.addPasskey(open.slice(-32), passkey);
-        return { address, open, recover: accountCommand("recover", passkey) };
-      }
-      case "GET api/requests/:id":
-        return service.view(id!);
-      case "POST api/requests/:id/approve":
-        return service.approve(id!, approval(await body(req)));
-    }
-  };
+const SAFE = {
+  "content-security-policy": "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+};
+
+export function site(real: World | undefined, practice: World, origin: string) {
+  const files = website();
+  const realApi = real && api(real, origin, "inbux");
+  const practiceApi = api(practice, origin, "practice");
+
   return createServer(async (req, res) => {
+    const send = (status: number, type: string, content: string | Buffer, cache = "no-store") => {
+      res.writeHead(status, { ...SAFE, "content-type": type, "cache-control": cache });
+      res.end(content);
+    };
+    const path = new URL(req.url ?? "/", "http://x").pathname;
+    if (!path.startsWith("/api/")) {
+      const file = files.get(path) ?? (/\.\w+$/.test(path) ? undefined : files.get("/index.html"));
+      if (!file || req.method !== "GET") return send(404, "text/plain", "Not found");
+      return send(200, file.type, file.content, file.cache);
+    }
     let [status, value]: [number, object] = [404, { error: "Not found." }];
     try {
-      const found = await answer(req);
+      const parts = path.split("/").slice(2);
+      const isPractice = parts[0] === "practice";
+      const found = isPractice ? await practiceApi(req, res, parts.slice(1)) : await realApi?.(req, res, parts);
       if (found) [status, value] = [200, found];
     } catch (e) {
       if (!(e instanceof Problem)) console.error(e);
-      [status, value] = e instanceof Problem ? [400, { error: e.message }] : [500, { error: "Something went wrong." }];
+      [status, value] = e instanceof Problem ? [400, { error: e.message }] : [500, { error: "Something went wrong on our side." }];
     }
-    res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" });
-    res.end(JSON.stringify(value));
+    send(status, "application/json", JSON.stringify(value));
   });
 }

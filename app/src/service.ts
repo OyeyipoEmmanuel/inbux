@@ -9,7 +9,7 @@ import type { Request, Store } from "./store.ts";
 
 const HOUR = 60 * 60;
 const EMAILS_PER_HOUR = 20;
-/** Test dollars for each new account. */
+/** Test dollars for each new account, and for each press of "Add money". */
 const WELCOME = 50n * 10n ** 7n;
 
 /** Contract errors a person can act on. See contracts/inbux/src/lib.rs. */
@@ -30,6 +30,23 @@ const REASONS: Record<number, string> = {
  * otherwise a stranger with the link could cancel it by failing to approve it.
  */
 const FINAL = new Set([1, 2, 3, 4, 5, 7, 13, 18]);
+
+/** Why a changed copy of a payment is refused. */
+const CHEAT_REASONS: Record<number, string> = {
+  2: "The email does not match Gmail's signature.",
+  3: "The email says something else. The contract compared it with what Gmail signed.",
+  4: "The email is too old.",
+  5: "This email was already used. Each one works once.",
+};
+export type Cheat = "amount" | "recipient" | "again";
+
+const packApproval = (a: Approval) =>
+  JSON.stringify([hex(a.authenticator_data), hex(a.client_data), hex(a.signature), String(a.expires)]);
+const unpackApproval = (text: string): Approval => {
+  const [data, client, signature, expires] = JSON.parse(text);
+  const bytes = (s: string) => Buffer.from(s, "hex");
+  return { authenticator_data: bytes(data), client_data: bytes(client), signature: bytes(signature), expires: BigInt(expires) };
+};
 
 export class Problem extends Error {}
 
@@ -93,7 +110,8 @@ export class Service {
       signature: mail.signature,
       modulus: mail.modulus,
       time: mail.time,
-      proof: null, tx: null, error: null, gift: null, resources: null,
+      times: JSON.stringify({ signed: mail.time * 1000, checked: Date.now() }),
+      proof: null, tx: null, error: null, gift: null, approval: null, resources: null,
     };
     if (!store.add(request)) return "ignored: seen before";
     try {
@@ -124,20 +142,20 @@ export class Service {
         if (!Buffer.from(account.passkey).equals(passkey.passkey)) throw new Problem(REASONS[8]!);
         // Opened before, but we may have missed it: finish the rest.
         store.link(passkey.code, sender.address);
-        store.update(r.id, { status: "done" });
-        return this.welcome(r, sender);
+        await this.welcome(r, sender);
+        return store.update(r.id, { status: "done" });
       }
       if (r.kind === "recover" && !account) throw new Problem(REASONS[7]!);
-      store.link(passkey.code, sender.address);
       const proven = await prover.prove("own", Buffer.from(r.signed), sender.code);
       const subject = Buffer.from(r.subject.toLowerCase());
       store.update(r.id, { status: "sending" });
       const result = await inbux.call(r.kind, {
         email: this.email(r, proven), subject, passkey: Buffer.from(passkey.passkey),
       });
-      store.update(r.id, { status: "done", tx: result.hash });
+      store.link(passkey.code, sender.address);
       if (r.kind === "open") await this.welcome(r, sender);
       else await this.recovering(r, id);
+      store.update(r.id, { status: "done", tx: result.hash });
       return;
     }
 
@@ -157,6 +175,7 @@ export class Service {
         ? await prover.prove("pay", Buffer.from(r.signed), pepper)
         : await prover.prove("own", Buffer.from(r.signed), sender.code);
     store.update(r.id, { proof: JSON.stringify(proven), recipient: r.recipient });
+    store.mark(r.id, "proven");
     await this.reply(r, `Send ${dollars(units)} to ${r.recipient}?`,
       ["Approve it with your fingerprint or face. The money does not move until you do.",
         "This request ends one hour after your email. If you did not ask for it, do nothing."],
@@ -175,14 +194,17 @@ export class Service {
       : { email, subject: Buffer.from(r.subject.toLowerCase()), approval };
   }
 
-  /** What the Approve page needs to show and to sign. */
+  /** What the payment page shows, and what the passkey needs to sign. */
   view(id: string) {
-    const r = this.o.store.request(id);
-    if (!r || (r.kind !== "pay" && r.kind !== "withdraw")) return;
+    const { store } = this.o;
+    const r = store.request(id);
+    if (!r?.units || (r.kind !== "pay" && r.kind !== "withdraw")) return;
     const { passphrase, contract, site } = this.o.inbux.deployment;
     return {
       id, kind: r.kind, status: r.status, from: r.sender, to: r.recipient, amount: dollars(BigInt(r.units!)),
-      digest: r.digest, until: r.time + HOUR, tx: r.tx, error: r.error, waiting: r.gift !== null, passphrase, contract, site,
+      digest: r.digest, until: r.time + HOUR, now: now(), tx: r.tx, error: r.error, times: JSON.parse(r.times),
+      ready: r.proof !== null, waiting: r.gift !== null && store.gift(r.gift)?.status === "waiting",
+      credentials: store.credentialsOf(r.sender), passphrase, contract, site,
     };
   }
 
@@ -192,9 +214,13 @@ export class Service {
     const r = store.request(id);
     if (!r?.proof) throw new Problem("There is no such request.");
     if (!store.claim(id, "waiting", "sending")) throw new Problem("This request was already handled.");
+    store.update(id, { error: null });
+    store.mark(id, "approved");
     try {
       const to = r.kind === "pay" ? await prover.identify(r.recipient!, pepper) : undefined;
-      await this.finish(r, await inbux.call(r.kind, this.callFor(r, approval, to)));
+      const sent = await inbux.call(r.kind, this.callFor(r, approval, to), (tx) => store.update(id, { tx }));
+      store.update(id, { approval: packApproval(approval) });
+      await this.finish(r, sent);
     } catch (e) {
       if (e instanceof Unconfirmed) {
         store.update(id, { status: "unconfirmed", tx: e.hash });
@@ -203,10 +229,20 @@ export class Service {
       if (!(e instanceof Refused)) console.error(e);
       // Nothing was sent, or it was refused: the email itself is still unused.
       const error = this.explain(e);
-      store.update(id, { status: e instanceof Refused && FINAL.has(e.code!) ? "failed" : "waiting", error });
+      store.update(id, { status: e instanceof Refused && FINAL.has(e.code!) ? "failed" : "waiting", error, tx: null });
       throw new Problem(error);
     }
     return this.view(id)!;
+  }
+
+  /** After a restart: picks up requests that were being sent. */
+  resume() {
+    const { store } = this.o;
+    for (const r of store.inStatus("sending")) {
+      if (r.kind === "open" || r.kind === "recover") {
+        store.update(r.id, { status: "failed", error: "We were interrupted. Please send the email again." });
+      } else store.update(r.id, { status: r.tx ? "unconfirmed" : "waiting" });
+    }
   }
 
   /** Looks up transactions whose result we did not see. */
@@ -225,11 +261,12 @@ export class Service {
     const gift = result.value === undefined || result.value === null ? null : String(result.value);
     const resources = result.resources ? JSON.stringify(result.resources) : null;
     store.update(r.id, { status: "done", tx: result.hash, error: null, gift, resources });
+    store.mark(r.id, "settled");
     const amount = dollars(BigInt(r.units!));
     if (gift && r.kind === "pay") {
       store.addGift({ number: gift, sender: r.sender, recipient: r.recipient!, units: r.units!, status: "waiting" });
     }
-    const proof = { text: "See it on Stellar", url: this.explorer(result.hash) };
+    const proof = { text: "See the payment", url: `${url}/pay/${r.id}` };
     await this.reply(r, `${amount} sent to ${r.recipient}`,
       [gift && r.kind === "pay" ? "They do not have an account yet. The money is waiting for them." : "It has arrived."], proof);
     if (r.kind !== "pay") return;
@@ -239,6 +276,81 @@ export class Service {
         gift ? "Open your account to use it. It takes about a minute." : "It is already in your account."],
       button: gift ? { text: "Open your account", url } : proof,
     }));
+  }
+
+  /** Sends a changed copy of a finished payment to Stellar, to show that it is refused. */
+  async cheat(id: string, how: Cheat) {
+    const { inbux, store, prover, pepper } = this.o;
+    const r = store.request(id);
+    if (r?.kind !== "pay" || r.status !== "done" || !r.resources || !r.approval) {
+      throw new Problem("You can try this once the payment is done.");
+    }
+    if (r.time < now() - HOUR + 60) throw new Problem("This email is over an hour old, so Stellar refuses it anyway. Try with a new payment.");
+    const honest = this.callFor(r, unpackApproval(r.approval), await prover.identify(r.recipient!, pepper));
+    const more = String(BigInt(r.units!) / 10n ** 7n * 100n || 2000n);
+    const thief = "thief@gmail.com";
+    const changed = {
+      amount: { ...honest, amount: Buffer.from(more) },
+      recipient: { ...honest, to: Buffer.from((await prover.identify(thief, pepper)).id, "hex") },
+      again: honest,
+    }[how];
+    // A dry run names the reason. Then the real thing goes on the record.
+    const code = await inbux.resources("pay", changed).then(() => undefined, (e) => (e instanceof Refused ? e.code : undefined));
+    const { ok, hash } = await inbux.cheat("pay", changed, JSON.parse(r.resources));
+    return {
+      how, refused: !ok, tx: hash,
+      changed: { amount: how === "amount" ? dollars(BigInt(more) * 10n ** 7n) : null, to: how === "recipient" ? thief : null },
+      reason: ok ? "Stellar accepted it. That should never happen." : CHEAT_REASONS[code!] ?? "Stellar refused it.",
+    };
+  }
+
+  /** What the owner sees after signing in. */
+  async account(address: string) {
+    const { inbux, prover, store, pepper } = this.o;
+    const { id, code } = await prover.identify(address, pepper);
+    const account = await inbux.read("account", { id: Buffer.from(id, "hex") });
+    return {
+      address, recoveryCode: code, balance: dollars(account?.balance ?? 0n),
+      waiting: store.giftsFrom(address).map((g) => ({ number: g.number, to: g.recipient, amount: dollars(BigInt(g.units)) })),
+      activity: store.activity(address).map((r) => ({
+        id: r.id, kind: r.kind, incoming: r.recipient === address, status: r.status, amount: dollars(BigInt(r.units!)),
+        who: r.recipient === address ? r.sender : r.recipient, time: r.time, ready: r.proof !== null,
+        returned: r.gift !== null && store.gift(r.gift)?.status === "returned",
+      })),
+    };
+  }
+
+  /** Whether this passkey controls the account now. One that waits for recovery does not. */
+  async controls(address: string, passkey: Uint8Array): Promise<boolean> {
+    const { id } = await this.o.prover.identify(address, this.o.pepper);
+    const account = await this.o.inbux.read("account", { id: Buffer.from(id, "hex") });
+    return !!account && Buffer.from(account.passkey).equals(passkey);
+  }
+
+  async addTestDollars(address: string) {
+    const { inbux, prover, pepper } = this.o;
+    const account = Buffer.from((await prover.identify(address, pepper)).id, "hex");
+    const { hash } = await inbux.call("deposit", { from: inbux.sender.keypair.publicKey(), account, amount: WELCOME });
+    return { tx: hash, added: dollars(WELCOME) };
+  }
+
+  /** What a passkey signs to take back money nobody has collected. */
+  takeBackView(address: string, number: string) {
+    const gift = this.o.store.gift(number);
+    if (gift?.sender !== address || gift.status !== "waiting") throw new Problem("That money is not waiting any more.");
+    const { passphrase, contract, site } = this.o.inbux.deployment;
+    return { number, now: now(), credentials: this.o.store.credentialsOf(address), passphrase, contract, site };
+  }
+  async takeBack(address: string, number: string, approval: Approval) {
+    this.takeBackView(address, number);
+    try {
+      const { hash } = await this.o.inbux.call("take_back", { gift: BigInt(number), approval });
+      this.o.store.closeGift(number, "returned");
+      return { tx: hash };
+    } catch (e) {
+      if (!(e instanceof Refused)) console.error(e);
+      throw new Problem(this.explain(e));
+    }
   }
 
   private async welcome(r: Request, sender: Identity) {
@@ -275,9 +387,6 @@ export class Service {
     ], { text: "Open Inbux", url: this.o.url });
   }
 
-  private explorer(hash: string) {
-    return `https://stellar.expert/explorer/${this.o.inbux.deployment.network}/tx/${hash}`;
-  }
   private explain(e: unknown): string {
     if (e instanceof Problem) return e.message;
     if (e instanceof Refused) return REASONS[e.code!] ?? "Stellar refused this request.";

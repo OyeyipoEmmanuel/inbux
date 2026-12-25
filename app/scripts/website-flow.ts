@@ -1,0 +1,135 @@
+/**
+ * Uses the website like a person would, in a real Chrome with a virtual fingerprint reader:
+ * practice mode from opening an account to being refused by Stellar.
+ * Start the server first. Usage: node scripts/website-flow.ts [folder for screenshots]
+ */
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+
+const base = process.env.INBUX_URL ?? "http://localhost:4321";
+const folder = process.argv[2];
+if (folder) mkdirSync(folder, { recursive: true });
+const browser = await chromium.launch({ channel: "chrome" });
+const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+const problems: string[] = [];
+page.on("console", (m) => m.type() === "error" && !m.text().includes("status of 400") && problems.push(m.text()));
+page.on("pageerror", (e) => problems.push(String(e)));
+page.setDefaultTimeout(30_000);
+
+const devtools = await page.context().newCDPSession(page);
+await devtools.send("WebAuthn.enable");
+const reader = {
+  protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+} as const;
+const { authenticatorId } = await devtools.send("WebAuthn.addVirtualAuthenticator", { options: reader });
+const finger = (isUserVerified: boolean) => devtools.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified });
+
+const started = Date.now();
+const done = async (text: string, name?: string) => {
+  console.log(`${((Date.now() - started) / 1000).toFixed(0).padStart(3)}s  ${text}`);
+  if (folder && name) await page.screenshot({ path: join(folder, `${name}.png`), fullPage: true });
+};
+const button = (name: string | RegExp) => page.getByRole("button", { name });
+const heading = (name: string | RegExp) => page.getByRole("heading", { name }).first().waitFor();
+const send = () => button("Send").click();
+
+try {
+  await page.goto(base);
+  await heading("Your email is now your money account");
+  await done("home page", "1-home");
+
+  await page.goto(`${base}/practice`);
+  await done("practice page", "2-practice");
+  await page.getByRole("link", { name: "Open a practice account" }).click();
+  await button("Create my passkey").click();
+  await heading("Now send one email");
+  assert.match(await page.getByLabel("Subject").inputValue(), /^open account [0-9a-f]{32}$/);
+  await done("passkey made, email ready", "3-open");
+  await send();
+  await heading("Your account is open");
+  await done("account opened", "4-opened");
+  await button("See my account").click();
+  await heading("Balance $50");
+  await done("signed in: $50");
+  await button("Add $50 in test dollars").click();
+  await heading("Balance $100");
+  await done("added money: $100");
+
+  await page.getByLabel("Dollars").fill("20");
+  await page.getByLabel("To", { exact: true }).fill("joanne.practice@gmail.com");
+  await done("account page", "5-account");
+  await button("Put it in the mailbox").click();
+  await send();
+  await page.getByRole("link", { name: "Approve" }).click();
+  await heading("Send $20?");
+  await done("approve page", "6-approve");
+
+  await finger(false);
+  await button("Approve with my passkey").click();
+  await page.getByText("The fingerprint prompt was closed").waitFor();
+  await done("wrong finger: nothing sent");
+  await finger(true);
+  await button("Approve with my passkey").click();
+  await heading("Sending…");
+  await done("sending", "7-sending");
+  await heading("$20 sent");
+  await page.waitForTimeout(400);
+  await done(`paid: ${await page.getByRole("link", { name: "See it on Stellar" }).getAttribute("href")}`, "8-paid");
+
+  for (const [name, reason, shot] of [
+    ["Ask for 100 times more", "The email says something else", "9-cheat-amount"],
+    ["Send it to a thief", "The email says something else", "10-cheat-thief"],
+    ["Pay it twice", "This email was already used", "11-cheat-twice"],
+  ] as const) {
+    await button(name).click();
+    await page.getByText(reason).waitFor();
+    await button(name).waitFor();
+    await page.waitForTimeout(300);
+    await done(`${name}: refused, ${await page.getByRole("link", { name: "See the refusal" }).getAttribute("href")}`, shot);
+    // The two reasons that read the same must come from two different tries.
+    await page.evaluate(() => document.querySelector("[aria-live=polite]:not(h1)")?.replaceChildren());
+  }
+
+  await page.getByRole("link", { name: "My account" }).click();
+  await heading("Balance $80");
+  await button("Take back").click();
+  await heading("Balance $100");
+  await page.getByText("You took it back").waitFor();
+  await done("money taken back: $100", "12-account");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const [path, name, title] of [["/", "home", /^Your email/], ["/practice/account", "account", /^Balance/]] as const) {
+    await page.goto(base + path);
+    await heading(title);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${path} is too wide for a phone`);
+    await done(`${path} fits a phone`, `phone-${name}`);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+
+  // The real-email pages, as they are once a mailbox is connected.
+  await page.route("**/api/config", (r) => r.fulfill({ json: { address: "pay@inbux.app", open: true } }));
+  await page.goto(`${base}/open`);
+  await page.getByLabel("Your Gmail address").fill("not an address");
+  await button("Create my passkey").click();
+  await page.getByText("Please enter a Gmail address.").waitFor();
+  await page.getByLabel("Your Gmail address").fill("maria@gmail.com");
+  await button("Create my passkey").click();
+  await heading("Now send one email");
+  await page.evaluate(() => { window.open = (url) => ((document.title = String(url)), null); });
+  await button("Write it in Gmail").click();
+  const url = new URL(await page.title());
+  assert.equal(url.origin + url.pathname, "https://mail.google.com/mail/");
+  assert.equal(url.searchParams.get("to"), "pay@inbux.app");
+  assert.match(url.searchParams.get("su")!, /^open account [0-9a-f]{32}$/);
+  await done("real email: Gmail opens with the email written", "13-real-open");
+  assert.deepEqual(problems, []);
+  console.log("everything worked");
+} catch (e) {
+  if (folder) await page.screenshot({ path: join(folder, "failed.png"), fullPage: true });
+  console.error("browser problems:", problems);
+  throw e;
+} finally {
+  await browser.close();
+}

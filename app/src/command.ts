@@ -16,7 +16,7 @@ export function units(amount: string): bigint | undefined {
 
 export const dollars = (n: bigint) => {
   const [whole, rest] = [n / 10n ** 7n, (n % 10n ** 7n).toString().padStart(UNIT, "0").replace(/0+$/, "")];
-  return `$${whole}${rest && "." + rest.padEnd(2, "0")}`;
+  return `$${whole.toLocaleString("en-US")}${rest && "." + rest.padEnd(2, "0")}`;
 };
 
 export function parse(subject: string): Command | undefined {

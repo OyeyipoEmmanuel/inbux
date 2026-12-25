@@ -24,6 +24,10 @@ export interface Request {
   tx: string | null;
   error: string | null;
   gift: string | null;
+  /** When each step happened, as JSON. */
+  times: string;
+  /** The approval that was used, as JSON. */
+  approval: string | null;
   /** The network resources of the sent call, reused to show a changed copy failing. */
   resources: string | null;
 }
@@ -42,12 +46,13 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec(`
       PRAGMA journal_mode = WAL;
-      CREATE TABLE IF NOT EXISTS passkeys (code TEXT PRIMARY KEY, passkey BLOB NOT NULL, address TEXT, funded INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS passkeys (code TEXT PRIMARY KEY, passkey BLOB NOT NULL, credential TEXT NOT NULL, address TEXT, funded INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS requests (
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL, digest TEXT NOT NULL UNIQUE, sender TEXT NOT NULL,
         recipient TEXT, amount TEXT, units TEXT, subject TEXT NOT NULL, message_id TEXT NOT NULL, signed BLOB NOT NULL,
         signature BLOB NOT NULL, modulus BLOB NOT NULL, time INTEGER NOT NULL, proof TEXT, tx TEXT, error TEXT, gift TEXT,
-        resources TEXT);
+        times TEXT NOT NULL, approval TEXT, resources TEXT);
+      CREATE INDEX IF NOT EXISTS by_recipient ON requests (recipient, time);
       CREATE INDEX IF NOT EXISTS by_sender ON requests (sender, time);
       CREATE TABLE IF NOT EXISTS gifts (number TEXT PRIMARY KEY, sender TEXT NOT NULL, recipient TEXT NOT NULL, units TEXT NOT NULL, status TEXT NOT NULL);
     `);
@@ -66,6 +71,16 @@ export class Store {
     const set = Object.keys(change).map((n) => `${n} = :${n}`);
     this.db.prepare(`UPDATE requests SET ${set} WHERE id = :id`).run({ ...change, id } as any);
   }
+  /** Remembers when a step of a request happened. */
+  mark(id: string, step: string) {
+    this.db.prepare("UPDATE requests SET times = json_set(times, ?, ?) WHERE id = ?").run(`$.${step}`, Date.now(), id);
+  }
+  /** The newest requests a person made, and payments they received. */
+  activity(address: string) {
+    const sql = `SELECT * FROM requests WHERE (sender = :a AND kind IN ('pay', 'withdraw') AND units IS NOT NULL)
+      OR (recipient = :a AND kind = 'pay' AND status = 'done') ORDER BY time DESC LIMIT 30`;
+    return this.db.prepare(sql).all({ a: address }) as unknown as Request[];
+  }
   /** Moves a request on only if it is still where we think it is. */
   claim(id: string, from: Status, to: Status): boolean {
     return this.db.prepare("UPDATE requests SET status = ? WHERE id = ? AND status = ?").run(to, id, from).changes === 1;
@@ -77,13 +92,26 @@ export class Store {
     return (this.db.prepare("SELECT count(*) n FROM requests WHERE sender = ? AND time > ?").get(sender, time) as any).n;
   }
 
-  addPasskey(code: string, passkey: Uint8Array) {
-    this.db.prepare("INSERT OR IGNORE INTO passkeys (code, passkey) VALUES (?, ?)").run(code, passkey);
+  addPasskey(code: string, passkey: Uint8Array, credential: string) {
+    this.db.prepare("INSERT OR IGNORE INTO passkeys (code, passkey, credential) VALUES (?, ?, ?)").run(code, passkey, credential);
+  }
+  passkeyOf(credential: string) {
+    const sql = "SELECT code, address FROM passkeys WHERE credential = ? AND address IS NOT NULL";
+    return this.db.prepare(sql).get(credential) as unknown as { code: string; address: string } | undefined;
   }
   passkey(code: string) {
     return this.db.prepare("SELECT * FROM passkeys WHERE code = ?").get(code) as unknown as
-      | { code: string; passkey: Uint8Array; address: string | null; funded: number }
+      | { code: string; passkey: Uint8Array; credential: string; address: string | null; funded: number }
       | undefined;
+  }
+  /** Whether the email that names this passkey has opened its account. */
+  opened(code: string): boolean {
+    const sql = "SELECT 1 FROM requests WHERE kind = 'open' AND status = 'done' AND lower(subject) = ?";
+    return !!this.db.prepare(sql).get(`open account ${code}`);
+  }
+  /** The passkeys an address has used. The browser offers whichever this device has. */
+  credentialsOf(address: string): string[] {
+    return this.db.prepare("SELECT credential FROM passkeys WHERE address = ?").all(address).map((p) => p.credential as string);
   }
   link(code: string, address: string) {
     this.db.prepare("UPDATE passkeys SET address = ? WHERE code = ?").run(address, code);
@@ -107,6 +135,10 @@ export class Store {
   giftsFor(recipient: string) {
     const sql = "SELECT * FROM gifts WHERE recipient = ? AND status = 'waiting'";
     return this.db.prepare(sql).all(recipient) as unknown as Gift[];
+  }
+  giftsFrom(sender: string) {
+    const sql = "SELECT * FROM gifts WHERE sender = ? AND status = 'waiting'";
+    return this.db.prepare(sql).all(sender) as unknown as Gift[];
   }
   closeGift(number: string, status: "collected" | "returned") {
     this.db.prepare("UPDATE gifts SET status = ? WHERE number = ?").run(status, number);

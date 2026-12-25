@@ -2,7 +2,8 @@
  * Puts test dollars and the contract on Stellar's test network.
  * Usage: npm run deploy -- gmail|simulated [file.wasm]
  * "gmail" accepts only emails signed with the key Gmail publishes. "simulated" accepts
- * only our stand-in, for tests. Set INBUX_SITE to the website's domain.
+ * only our stand-in, for tests. Set INBUX_SITE to the website's domain;
+ * passkeys work only on that domain.
  */
 import {
   Address, Asset, BASE_FEE, Contract, Keypair, Networks, Operation, SorobanDataBuilder, TransactionBuilder, contract, rpc, xdr,
@@ -13,7 +14,7 @@ import { Sender } from "../src/contract.ts";
 import { readJson, secret, sha256, writeJson, type Deployment } from "../src/files.ts";
 import { gmailKey, modulusOf } from "../src/dkim.ts";
 import { Prover } from "../src/prover.ts";
-import { SimulatedGmail } from "./simulated.ts";
+import { SimulatedGmail } from "../src/simulated.ts";
 
 const RPC = "https://soroban-testnet.stellar.org";
 const kind = process.argv[2];
@@ -61,7 +62,7 @@ const verifyingKey = (name: string) => {
   const bytes = Object.fromEntries(Object.entries(points).map(([k, v]) => [k, Buffer.from(v, "hex")]));
   return { ...bytes, ic: ic.map((p) => Buffer.from(p, "hex")) };
 };
-const site = process.env.INBUX_SITE ?? "inbux.app";
+const site = process.env.INBUX_SITE ?? "localhost";
 const modulus = kind === "gmail" ? modulusOf(await gmailKey(GMAIL_SELECTOR)) : new SimulatedGmail().modulus;
 const setup = {
   admin: relayer.publicKey(),
@@ -111,5 +112,5 @@ const deployment: Deployment = {
   site,
   note: `Accepts emails signed by ${kind === "gmail" ? "Gmail itself" : "a simulated Gmail key"} only. The dollars are test money made by this project.`,
 };
-writeJson(`deployments/${kind}.json`, deployment);
+writeJson(`deployments/${site}/${kind}.json`, deployment);
 console.log("contract       ", created.hash, "\n", id);

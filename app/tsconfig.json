@@ -9,7 +9,8 @@
     "erasableSyntaxOnly": true,
     "noEmit": true,
     "skipLibCheck": true,
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "types": ["node"]
   },
-  "include": ["src", "scripts", "tests"]
+  "include": ["src", "scripts", "tests", "web"]
 }

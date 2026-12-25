@@ -3,8 +3,8 @@
  * real cryptography, but with keys made here.
  */
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID, sign, type KeyObject } from "node:crypto";
-import type { Approval, Inbux } from "../src/contract.ts";
-import { secret, sha256 } from "../src/files.ts";
+import type { Approval, Inbux } from "./contract.ts";
+import { secret, sha256 } from "./files.ts";
 
 export class SimulatedGmail {
   private key: KeyObject;

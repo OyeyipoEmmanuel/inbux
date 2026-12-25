@@ -78,9 +78,11 @@ export class Sender {
     return builder.setTimeout(60).build();
   }
 
-  async submit(tx: Transaction): Promise<Result> {
+  /** `onSend` learns the hash just before sending, so the result can be found even after a crash. */
+  async submit(tx: Transaction, onSend?: (hash: string) => void): Promise<Result> {
     tx.sign(this.keypair);
     const hash = Buffer.from(tx.hash()).toString("hex");
+    onSend?.(hash);
     const sent = await this.server.sendTransaction(tx).catch(() => undefined);
     if (sent && sent.status !== "PENDING" && sent.status !== "DUPLICATE") {
       throw new Error(`Stellar did not take the transaction: ${sent.status}`);
@@ -108,7 +110,7 @@ export class Sender {
   }
 
   /** Works out what a contract call needs, then sends it. Throws if it would fail. */
-  send(operation: xdr.Operation): Promise<Result> {
+  send(operation: xdr.Operation, onSend?: (hash: string) => void): Promise<Result> {
     return this.inTurn(async () => {
       const tx = await this.build(operation);
       const valid = await this.server.simulateTransaction(tx);
@@ -117,7 +119,7 @@ export class Sender {
         fee: String(Number(BASE_FEE) + Number(valid.minResourceFee)),
         data: valid.transactionData.build().toXDR("base64"),
       };
-      return { ...(await this.submit(rpc.assembleTransaction(tx, valid).build())), resources };
+      return { ...(await this.submit(rpc.assembleTransaction(tx, valid).build(), onSend)), resources };
     });
   }
 }
@@ -132,8 +134,8 @@ export class Inbux {
     this.spec = spec;
   }
 
-  static async connect(deployment: Deployment, keypair: Keypair) {
-    const sender = new Sender(deployment.rpc, deployment.passphrase, keypair);
+  /** Contracts that share a paying account must share its `sender` too. */
+  static async connect(deployment: Deployment, keypair: Keypair, sender = new Sender(deployment.rpc, deployment.passphrase, keypair)) {
     const wasm = await sender.server.getContractWasmByContractId(deployment.contract);
     return new Inbux(sender, deployment, await contract.Spec.fromWasm(wasm));
   }
@@ -142,8 +144,8 @@ export class Inbux {
     return new Contract(this.deployment.contract).call(name, ...this.spec.funcArgsToScVals(name, args));
   }
 
-  async call(name: string, args: object): Promise<Result> {
-    const result = await this.sender.send(this.operation(name, args));
+  async call(name: string, args: object, onSend?: (hash: string) => void): Promise<Result> {
+    const result = await this.sender.send(this.operation(name, args), onSend);
     if (!result.ok) throw new Refused(`${name} failed in ${result.hash}`);
     return { ...result, value: this.value(name, result) };
   }

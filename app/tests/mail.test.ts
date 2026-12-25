@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { dollars, parse } from "../src/command.ts";
 import { readMail } from "../src/dkim.ts";
 import { letter } from "../src/letters.ts";
-import { SimulatedGmail } from "../scripts/simulated.ts";
+import { SimulatedGmail } from "../src/simulated.ts";
 
 const gmail = new SimulatedGmail();
 const mail = gmail.send("Maria <maria@gmail.com>", "Send 20 USDC to joanne@gmail.com");
@@ -54,7 +54,7 @@ test("understands subjects", () => {
 });
 
 test("shows dollars", () => {
-  assert.deepEqual([200_000_000n, 205_000_000n, 1n, 10_000_000_000n].map(dollars), ["$20", "$20.50", "$0.0000001", "$1000"]);
+  assert.deepEqual([200_000_000n, 205_000_000n, 1n, 10_000_000_000n].map(dollars), ["$20", "$20.50", "$0.0000001", "$1,000"]);
 });
 
 test("letters escape what people write", () => {

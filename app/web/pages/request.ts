@@ -1,0 +1,112 @@
+/** One payment, from the email to Stellar: approve it, watch it happen, then try to cheat. */
+import { get, link, post, practice } from "../api.ts";
+import type { Page } from "../app.ts";
+import { approve, fromHex, type ToApprove } from "../passkey.ts";
+import { action, envelope, explorer, h, icons, repeat } from "../ui.ts";
+
+interface Request extends ToApprove {
+  id: string;
+  kind: "pay" | "withdraw";
+  status: "waiting" | "sending" | "unconfirmed" | "done" | "failed";
+  from: string;
+  to: string;
+  amount: string;
+  digest: string;
+  until: number;
+  tx: string | null;
+  error: string | null;
+  ready: boolean;
+  waiting: boolean;
+  times: { signed: number; checked?: number; proven?: number; approved?: number; settled?: number };
+}
+interface Cheated { how: string; refused: boolean; tx: string; reason: string; changed: { amount: string | null; to: string | null } }
+
+const clock = (t: number) => new Date(t).toLocaleTimeString("en-GB");
+
+function checks(r: Request) {
+  const gmail = practice() ? "The practice mailbox" : "Gmail";
+  const sending = r.status === "sending" || r.status === "unconfirmed";
+  const steps: [string, string, number | undefined, boolean][] = [
+    [`${gmail} signed this email`, "Nobody can change a word of it now.", r.times.checked, true],
+    ["Email addresses hidden", "A private proof shows the email is right without showing who wrote it.", r.times.proven, !r.ready],
+    ["Approved with a passkey", "Fingerprint, face or device PIN.", sending || r.status === "done" ? r.times.approved : undefined, r.ready],
+    ["Money moved on Stellar", "The contract checked everything above.", r.status === "done" ? r.times.settled : undefined, sending],
+  ];
+  return h("ol", { class: "checks card" }, steps.map(([title, text, time, now]) =>
+    h("li", { class: time ? "done" : now && (sending || !r.ready) ? "now" : "" },
+      time ? icons.done() : now && (sending || !r.ready) ? icons.now() : icons.later(),
+      h("div", {}, h("b", {}, title), h("p", { class: "small soft" }, text)),
+      time ? h("time", {}, clock(time)) : null)));
+}
+
+export const request: Page = ({ page, id }) => {
+  const root = h("div", { class: "stack narrow" }, h("p", { role: "status" }, "Loading…"));
+  let shown = "";
+  let before: string | undefined;
+  let r: Request;
+
+  const cheat = (how: string, label: string) =>
+    action(label, "Sending it to Stellar…", async () => {
+      const c = await post<Cheated>(`/requests/${id}/cheat`, { how });
+      const envelopeProps = {
+        from: r.from, to: c.changed.to ?? r.to, amount: c.changed.amount ?? r.amount,
+        ...(c.refused && { forged: c.changed.amount ? "amount" as const : c.changed.to ? "to" as const : "again" as const }),
+      };
+      root.querySelector(".envelope")!.replaceWith(envelope(envelopeProps));
+      root.querySelector("h1")!.textContent = c.refused ? "Stellar refused the cheat" : "Stellar accepted it";
+      result.replaceChildren(
+        h("p", {}, h("b", { class: "error" }, c.refused ? "Refused. " : "Accepted. "), c.reason),
+        h("p", {}, h("a", { href: explorer(c.tx), target: "_blank", rel: "noreferrer" }, "See the refusal on Stellar")));
+      root.querySelector(".envelope")!.scrollIntoView({ block: "nearest" });
+    }, "danger");
+  const result = h("div", { class: "result stack tight", "aria-live": "polite" });
+
+  const draw = (fresh: boolean) => {
+    const expired = r.status === "waiting" && r.now > r.until;
+    const title =
+      r.status === "done" ? `${r.amount} sent`
+      : r.status === "failed" ? "This did not go through"
+      : expired ? "This request has expired"
+      : r.status === "waiting" ? `Send ${r.amount}?`
+      : "Sending…";
+    root.replaceChildren(...[
+      h("h1", { "aria-live": "polite" }, title),
+      envelope({ from: r.from, to: r.to, amount: r.amount, settled: r.status === "done" ? r.times.settled : undefined, fresh }),
+      r.error && r.status !== "done" && h("p", { class: "error" }, r.error),
+      expired && h("p", {}, "No money was moved. Send a new email to try again."),
+      r.status === "waiting" && !expired && r.ready && h("div", { class: "stack tight" },
+        action("Approve with my passkey", "Waiting for you…", async () => {
+          // Fresh, because the approval's time limit starts at the server's clock.
+          r = await get(`/requests/${id}`);
+          const approval = await approve(r, r.kind, fromHex(r.digest));
+          setTimeout(look, 300);
+          await post(`/requests/${id}/approve`, approval);
+          await look();
+        }),
+        h("p", { class: "small soft" }, "Not you? Close this page. Without your passkey nothing moves.")),
+      r.status === "done" && r.waiting && h("p", {}, `${r.to} has no account yet, so the money is waiting for them. You can take it back until they open one.`),
+      checks(r),
+      r.status === "done" && r.tx && h("div", { class: "row" },
+        h("a", { class: "button quiet", href: explorer(r.tx), target: "_blank", rel: "noreferrer" }, "See it on Stellar"),
+        h("a", { class: "button quiet", href: link("/account") }, "My account")),
+      r.status === "done" && r.kind === "pay" && h("section", { class: "card stack" },
+        h("div", { class: "stack tight" }, h("h2", {}, "Try to cheat"),
+          h("p", { class: "soft" }, "We change this payment and really send it to Stellar. The contract decides.")),
+        h("div", { class: "row" }, cheat("amount", "Ask for 100 times more"), cheat("recipient", "Send it to a thief"), cheat("again", "Pay it twice")),
+        result),
+    ].filter((x): x is HTMLElement => x instanceof Node));
+  };
+  const look = async (): Promise<number | null> => {
+    r = await get<Request>(`/requests/${id}`);
+    const expired = r.now > r.until;
+    const now = JSON.stringify([r.status, r.ready, r.times, r.error, r.waiting, r.tx, expired]);
+    // Keep the button's own "waiting" state while the passkey prompt is open.
+    if (now !== shown) draw(before !== undefined && before !== "done" && r.status === "done");
+    shown = now;
+    before = r.status;
+    return r.status === "done" || r.status === "failed" ? null : r.status === "waiting" && r.ready ? 3000 : 700;
+  };
+  look().then((wait) => wait !== null && setTimeout(() => repeat(page, look), wait),
+    () => root.replaceChildren(h("h1", {}, "We cannot find this payment"), h("p", {}, "The link may be incomplete. Open it again from the email.")));
+  return root;
+};

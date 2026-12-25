@@ -1,10 +1,11 @@
-/** Starts everything: the prover, the mailbox and the website's API. */
+/** Starts everything: the prover, the mailbox and the website. */
 import { Keypair } from "@stellar/stellar-sdk";
 import { join } from "node:path";
-import { Inbux } from "./contract.ts";
+import { Inbux, Sender } from "./contract.ts";
 import { readJson, ROOT, secret, type Deployment } from "./files.ts";
-import { api } from "./http.ts";
-import { mailSettings, sender, watch } from "./mailbox.ts";
+import { site } from "./http.ts";
+import { mailSettings, sender as mailer, watch } from "./mailbox.ts";
+import { Practice } from "./practice.ts";
 import { Prover } from "./prover.ts";
 import { Service } from "./service.ts";
 import { Store } from "./store.ts";
@@ -12,24 +13,42 @@ import { Store } from "./store.ts";
 const missing = () => {
   throw new Error("Run `npm run deploy` first");
 };
-const port = Number(process.env.PORT ?? 8080);
-const deployment = readJson<Deployment>(process.env.INBUX_DEPLOYMENT ?? "deployments/gmail.json");
+const port = Number(process.env.PORT ?? 4321);
+const url = process.env.INBUX_URL || `http://localhost:${port}`;
+const { origin, hostname } = new URL(url);
+const deployment = (kind: string) => readJson<Deployment>(`deployments/${hostname}/${kind}.json`);
 const mail = mailSettings();
-const store = new Store(join(ROOT, ".secrets/inbux.db"));
+const pepper = secret("pepper", missing);
+const keypair = Keypair.fromSecret(secret("relayer", missing));
 const prover = new Prover();
 await prover.ready;
 
+const [real, simulated] = [deployment("gmail"), deployment("simulated")];
+const sender = new Sender(real.rpc, real.passphrase, keypair);
+const store = (d: Deployment) => new Store(join(ROOT, ".secrets", `${d.contract.slice(0, 8)}.db`));
+
 const address = mail?.address ?? "pay@inbux.app";
+const realStore = store(real);
 const service = new Service({
-  inbux: await Inbux.connect(deployment, Keypair.fromSecret(secret("relayer", missing))),
-  prover,
-  store,
-  pepper: secret("pepper", missing),
-  url: process.env.INBUX_URL ?? `http://localhost:${port}`,
-  address,
-  send: mail ? sender(mail) : async (l) => console.log(`no mailbox set up; would send "${l.subject}"`),
+  inbux: await Inbux.connect(real, keypair, sender), prover, store: realStore, pepper, url: origin, address,
+  send: mail ? mailer(mail) : async () => {},
 });
-setInterval(() => service.settle().catch(console.error), 30_000).unref();
-api(service, store, address).listen(port, () => console.log(`listening on http://localhost:${port}`));
+
+const practice = new Practice();
+const practiceStore = store(simulated);
+const practiceService = new Service({
+  inbux: await Inbux.connect(simulated, keypair, sender), prover, store: practiceStore, pepper,
+  url: `${origin}/practice`, address: "pay@inbux.app", send: practice.deliver, lookup: practice.gmail.lookup,
+});
+
+for (const s of [service, practiceService]) {
+  s.resume();
+  setInterval(() => s.settle().catch(console.error), 30_000).unref();
+}
+site(
+  { service, store: realStore, address, open: !!mail },
+  { service: practiceService, store: practiceStore, address: "pay@inbux.app", open: true, practice },
+  origin,
+).listen(port, () => console.log(`Inbux is running: ${origin}`));
 if (mail) await watch(mail, async (raw) => console.log("email", await service.receive(raw)));
-else console.log("No mailbox set up. Fill in .env to read real email.");
+else console.log("No mailbox set up, so only practice mode works. Fill in .env to read real email.");
