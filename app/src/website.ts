@@ -50,7 +50,8 @@ export function website(): { files: Map<string, File>; inline: string } {
   for (const name of readdirSync(WEB, { recursive: true, encoding: "utf8" })) {
     const type = TYPES[extname(name)];
     if (!type) continue;
-    const text = readFileSync(join(WEB, name), "utf8");
+    // Browsers read Windows line ends as plain ones, so the hash below must too.
+    const text = readFileSync(join(WEB, name), "utf8").replaceAll("\r\n", "\n");
     add("/" + name.replaceAll("\\", "/"), type, name.endsWith(".ts") ? stripTypeScriptTypes(text) : text, "no-cache");
   }
   // The page may run its own import map, and no other inline script.
