@@ -8,12 +8,11 @@ import { sha256 } from "./files.ts";
 const WEB = join(import.meta.dirname, "../web");
 const MODULES = join(import.meta.dirname, "../node_modules");
 const FONTS = {
-  "/fonts/text.woff2": "@fontsource-variable/onest/files/onest-latin-wght-normal.woff2",
+  "/fonts/text.woff2": "@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2",
   "/fonts/mono.woff2": "@fontsource/dm-mono/files/dm-mono-latin-400-normal.woff2",
 };
 /** Libraries the pages import, as named in index.html. */
-const LIBRARIES = ["gsap/index.js", "gsap/ScrollTrigger.js", "gsap/SplitText.js", "three/build/three.module.js",
-  "three/examples/jsm/environments/RoomEnvironment.js", "three/examples/jsm/geometries/RoundedBoxGeometry.js"];
+const LIBRARIES = ["gsap/index.js", "gsap/ScrollTrigger.js", "gsap/SplitText.js"];
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",

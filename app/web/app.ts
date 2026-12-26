@@ -50,7 +50,7 @@ function shell(config: Config): HTMLElement {
     ...(practice() ? [h("p", { class: "notice" }, "Practice mode: the mailbox on this page stands in for Gmail. ", h("a", { href: "/" }, "Leave"))] : []),
     h("header", { class: "bar" },
       h("a", { class: "brand", href: practice() ? "/practice" : "/" }, icons.logo(), "Inbux"),
-      h("nav", { class: "links", "aria-label": "Sections" }, h("a", { href: "#how" }, "How it works"), h("a", { href: "#safety" }, "Safety"), h("a", { href: "#cheat" }, "Try to cheat")),
+      h("nav", { class: "links", "aria-label": "Sections" }, h("a", { href: "#how" }, "How it works"), h("a", { href: "#safety" }, "Security"), h("a", { href: "#cheat" }, "Try to cheat"), h("a", { href: "#questions" }, "Questions")),
       h("div", { class: "bar-end" }, h("a", { class: "sign", href: link("/account") }, practice() ? "Account" : "Sign in"),
         !practice() && h("a", { class: "button", href: config.open ? "/open" : "/practice" }, config.open ? "Open account" : "Try it now"))),
     practice() ? h("main", { class: "with-mailbox" }, main, mailbox(config.address)) : h("main", {}, main));
@@ -69,7 +69,7 @@ async function draw() {
   const [match, show] = PAGES.map(([p, s]) => [p.exec(path), s] as const).find(([m]) => m) ?? [];
   const content = show
     ? await show({ config, page, id: match?.[1] ?? "", redraw: draw, shown: (then) => after.push(then) })
-    : h("div", { class: "stack" }, h("h1", {}, "There is no page here"), h("p", {}, h("a", { href: "/" }, "Go to the start")));
+    : h("div", { class: "card sheet-page stack" }, h("h1", {}, "There is no page here"), h("p", { class: "soft" }, "The link may be old or incomplete."), h("a", { class: "button wide", href: link("/") }, "Go to the start"));
   if (page.aborted) return;
   const landing = path === "" || path === "/";
   document.body.classList.toggle("landing", landing && !practice());

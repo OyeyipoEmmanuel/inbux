@@ -2,7 +2,7 @@
 import { get, link, post, practice } from "../api.ts";
 import type { Page } from "../app.ts";
 import { approve, fromHex, type ToApprove } from "../passkey.ts";
-import { action, card, explorer, h, icons, repeat } from "../ui.ts";
+import { action, explorer, h, icons, receipt, repeat } from "../ui.ts";
 
 interface Request extends ToApprove {
   id: string;
@@ -32,11 +32,11 @@ function checks(r: Request) {
     ["Approved with a passkey", "Fingerprint, face or device PIN.", sending || r.status === "done" ? r.times.approved : undefined, r.ready],
     ["Money moved on Stellar", "The contract checked everything above.", r.status === "done" ? r.times.settled : undefined, sending],
   ];
-  return h("ol", { class: "checks card" }, steps.map(([title, text, time, now]) =>
+  return h("section", { class: "card" }, h("h2", {}, "Progress"), h("ol", { class: "checks" }, steps.map(([title, text, time, now]) =>
     h("li", { class: time ? "done" : now && (sending || !r.ready) ? "now" : "" },
       time ? icons.done() : now && (sending || !r.ready) ? icons.now() : icons.later(),
       h("div", {}, h("b", {}, title), h("p", { class: "small soft" }, text)),
-      time ? h("time", {}, clock(time)) : null)));
+      time ? h("time", {}, clock(time)) : null))));
 }
 
 export const request: Page = ({ page, id }) => {
@@ -52,7 +52,7 @@ export const request: Page = ({ page, id }) => {
         from: r.from, to: c.changed.to ?? r.to, amount: c.changed.amount ?? r.amount,
         ...(c.refused && { forged: c.changed.amount ? "amount" as const : c.changed.to ? "to" as const : "again" as const }),
       };
-      root.querySelector(".pay")!.replaceWith(card(changed));
+      root.querySelector(".pay")!.replaceWith(receipt(changed));
       root.querySelector("h1")!.textContent = c.refused ? "Stellar refused the cheat" : "Stellar accepted it";
       result.replaceChildren(
         h("p", {}, h("b", { class: "error" }, c.refused ? "Refused. " : "Accepted. "), c.reason),
@@ -71,7 +71,7 @@ export const request: Page = ({ page, id }) => {
       : "Sending…";
     root.replaceChildren(...[
       h("h1", { "aria-live": "polite" }, title),
-      card({ from: r.from, to: r.to, amount: r.amount, settled: r.status === "done" ? r.times.settled : undefined, fresh }),
+      receipt({ from: r.from, to: r.to, amount: r.amount, settled: r.status === "done" ? r.times.settled : undefined, fresh }),
       r.error && r.status !== "done" && h("p", { class: "error" }, r.error),
       expired && h("p", {}, "No money was moved. Send a new email to try again."),
       r.status === "waiting" && !expired && r.ready && h("div", { class: "stack tight" },
@@ -82,14 +82,14 @@ export const request: Page = ({ page, id }) => {
           setTimeout(look, 300);
           await post(`/requests/${id}/approve`, approval);
           await look();
-        }),
+        }, "wide"),
         h("p", { class: "small soft" }, "Not you? Close this page. Without your passkey nothing moves.")),
       r.status === "done" && r.waiting && h("p", {}, `${r.to} has no account yet, so the money is waiting for them. You can take it back until they open one.`),
       checks(r),
       r.status === "done" && r.tx && h("div", { class: "row" },
         h("a", { class: "button quiet", href: explorer(r.tx), target: "_blank", rel: "noreferrer" }, "See it on Stellar"),
         h("a", { class: "button quiet", href: link("/account") }, "My account")),
-      r.status === "done" && r.kind === "pay" && h("section", { class: "card stack" },
+      r.status === "done" && r.kind === "pay" && h("section", { class: "card stack cheats" },
         h("div", { class: "stack tight" }, h("h2", {}, "Try to cheat"),
           h("p", { class: "soft" }, "We change this payment and really send it to Stellar. The contract decides.")),
         h("div", { class: "row" }, cheat("amount", "Ask for 100 times more"), cheat("recipient", "Send it to a thief"), cheat("again", "Pay it twice")),

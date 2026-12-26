@@ -3,7 +3,7 @@ import type { Page } from "../app.ts";
 import { go } from "../app.ts";
 import { compose } from "../compose.ts";
 import { create, signIn } from "../passkey.ts";
-import { action, h, repeat } from "../ui.ts";
+import { action, h, icons, lines, repeat } from "../ui.ts";
 
 export function signInButton(label = "Sign in", style = "quiet") {
   return action(label, "Waiting for you…", async () => {
@@ -32,11 +32,17 @@ const FIRST = {
   },
 };
 
+const STEPS = ["Passkey", "Email", "Done"];
+/** Where the person is in the three steps. */
+const progress = (at: number) =>
+  h("ol", { class: "progress" }, STEPS.map((s, i) => h("li", { class: i < at ? "done" : i === at ? "now" : "", ...(i === at && { "aria-current": "step" }) }, h("i", { "aria-hidden": "true" }, i < at ? icons.done() : `${i + 1}`), s)));
+
 /** A passkey first, then one email that names it. */
 const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
   if (!config.open) {
-    return h("div", { class: "stack narrow" }, h("h1", {}, "Real email is not connected yet"),
-      h("p", {}, "You can try everything in ", h("a", { href: "/practice" }, "practice mode"), "."));
+    return h("div", { class: "card sheet-page stack" }, h("h1", {}, "Real email is not connected yet"),
+      h("p", { class: "soft" }, "You can still try everything with a practice mailbox. The payments on Stellar are the same."),
+      h("a", { class: "button wide", href: "/practice" }, "Open practice mode"));
   }
   const key = `${kind}${practice() ? "-practice" : ""}`;
   const saved = sessionStorage.getItem(key);
@@ -49,27 +55,27 @@ const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
       sessionStorage.setItem(key, JSON.stringify({ subject, address }));
       redraw();
       if (practice()) compose(config.address, subject);
-    });
+    }, "wide");
     const { title, text, note } = FIRST[kind];
-    return h("div", { class: "stack narrow" }, h("h1", {}, title), h("p", {}, text(config.delay)),
+    return h("div", { class: "card sheet-page stack" }, progress(0), h("h1", {}, title), h("p", { class: "soft" }, text(config.delay)),
       !practice() && h("label", {}, "Your Gmail address", input), start, h("p", { class: "small soft" }, note));
   }
 
   const { subject, address } = JSON.parse(saved) as Started;
   const forget = () => sessionStorage.removeItem(key);
   const title = h("h1", {}, "Now send one email");
-  const status = h("p", { role: "status", class: "soft" }, "Waiting for your email. This takes about 20 seconds after you send it.");
+  const top = h("div", {}, progress(1));
+  const status = h("p", { role: "status", class: "live-status" }, "Waiting for your email. This takes about 20 seconds after you send it.");
   const next = h("div", {});
   const body = h("div", { class: "stack" },
-    h("p", {}, "It proves the address is yours. Please send it exactly as it is: the code belongs to your new passkey."),
-    h("dl", { class: "card stack tight" },
-      h("div", {}, h("dt", { class: "small soft" }, "To"), h("dd", {}, config.address)),
-      h("div", {}, h("dt", { class: "small soft" }, "Subject"), h("dd", { class: "mono" }, subject))),
+    h("p", { class: "soft" }, "It proves the address is yours. Please send it exactly as it is: the code belongs to your new passkey."),
+    lines([["To", config.address], ["Subject", h("span", { class: "mono" }, subject)]]),
     h("div", { class: "row" },
       h("button", { type: "button", onclick: () => compose(config.address, subject, address) }, practice() ? "Put it in the mailbox" : "Write it in Gmail"),
       h("button", { type: "button", class: "quiet", onclick: () => { forget(); redraw(); } }, "Start again")));
   const finish = (heading: string, text: string) => {
     forget();
+    top.replaceChildren(progress(3));
     title.textContent = heading;
     body.replaceChildren(h("p", {}, text));
     status.remove();
@@ -101,7 +107,7 @@ const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
     }
     return 1500;
   });
-  return h("div", { class: "stack narrow" }, title, body, status, next);
+  return h("div", { class: "card sheet-page stack" }, top, title, body, status, next);
 };
 export const open = steps("open");
 export const recover = steps("recover");
