@@ -29,6 +29,7 @@ export class Prover {
   private process: ChildProcess;
   private waiting: { resolve: (v: any) => void; reject: (e: Error) => void }[] = [];
   readonly ready: Promise<unknown>;
+  readonly stopped: Promise<void>;
 
   constructor() {
     this.process = spawn(binary(), ["serve", join(ROOT, "keys")], { stdio: ["pipe", "pipe", "inherit"] });
@@ -41,6 +42,8 @@ export class Prover {
     });
     const fail = () => this.waiting.splice(0).forEach((w) => w.reject(new Error("the prover stopped")));
     this.process.on("exit", fail).on("error", fail);
+    this.process.stdin!.on("error", fail);
+    this.stopped = new Promise((resolve) => this.process.on("exit", () => resolve()));
   }
 
   private next<T>(): Promise<T> {

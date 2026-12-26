@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
 import { test } from "node:test";
 import { sha256 } from "../src/files.ts";
-import { Limiter, Sessions } from "../src/session.ts";
+import { Limiter, Sessions, visitor } from "../src/session.ts";
 import { compact } from "../web/passkey.ts";
 
 const ORIGIN = "https://inbux.app";
@@ -60,4 +60,18 @@ test("signatures become the 64 bytes that Stellar takes", () => {
     assert.ok(verify("sha256", data, { key: publicKey, dsaEncoding: "ieee-p1363" }, raw));
     assert.ok(BigInt("0x" + raw.subarray(32).toString("hex")) <= half);
   }
+});
+
+test("tells visitors behind our web server apart", () => {
+  assert.equal(visitor("127.0.0.1", "203.0.113.7"), "203.0.113.7");
+  assert.equal(visitor("::ffff:127.0.0.1", "1.1.1.1, 203.0.113.7"), "203.0.113.7");
+  assert.equal(visitor("::1"), "0:0:0:0");
+  // Anyone else could write what they like there.
+  assert.equal(visitor("198.51.100.4", "203.0.113.7"), "198.51.100.4");
+});
+
+test("counts one IPv6 network as one visitor", () => {
+  assert.equal(visitor("::1", "2001:db8:1:2:3:4:5:6"), "2001:db8:1:2");
+  assert.equal(visitor("::1", "2001:db8:1:2::9"), "2001:db8:1:2");
+  assert.equal(visitor("::1", "2001:db8::9"), "2001:db8:0:0");
 });

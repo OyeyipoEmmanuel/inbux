@@ -90,6 +90,23 @@ export class Sessions {
   }
 }
 
+const LOCAL = ["127.0.0.1", "::1"];
+
+/**
+ * Who is asking, for the limits. Our own web server passes the visitor's address on, in the last
+ * place; from anyone else that header could say anything. One IPv6 home has 2^64 addresses, so
+ * those count as one visitor.
+ */
+export function visitor(peer = "", forwarded = ""): string {
+  const plain = (ip: string) => ip.trim().replace(/^::ffff:(?=[\d.]+$)/i, "");
+  const ip = (LOCAL.includes(plain(peer)) && plain(forwarded.split(",").at(-1)!)) || plain(peer);
+  if (!ip.includes(":")) return ip;
+  const [start = "", end] = ip.split("::");
+  const [a, b] = [start, end ?? ""].map((part) => part.split(":").filter(Boolean)) as [string[], string[]];
+  const zeros = end === undefined ? 0 : Math.max(0, 8 - a.length - b.length);
+  return [...a, ...Array<string>(zeros).fill("0"), ...b].slice(0, 4).join(":");
+}
+
 /** Allows `most` uses per key and hour. */
 export class Limiter {
   private uses = new Expiring<number>(60 * 60 * 1000);

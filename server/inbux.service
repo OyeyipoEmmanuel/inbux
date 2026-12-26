@@ -1,0 +1,32 @@
+[Unit]
+Description=Inbux
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=inbux-app
+WorkingDirectory=/opt/inbux/app
+EnvironmentFile=/etc/inbux.env
+ExecStart=/opt/node/bin/node src/main.ts
+Restart=always
+RestartSec=3
+
+# It may write only its own data, and it cannot gain rights.
+ProtectSystem=strict
+ReadWritePaths=/opt/inbux/.secrets
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictSUIDSGID=true
+LockPersonality=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

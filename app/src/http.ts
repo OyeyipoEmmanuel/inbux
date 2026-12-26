@@ -4,7 +4,7 @@ import { accountCommand, type Approval } from "./contract.ts";
 import { readJson } from "./files.ts";
 import type { Practice } from "./practice.ts";
 import { Problem, type Cheat, type Service } from "./service.ts";
-import { Limiter, Sessions } from "./session.ts";
+import { Limiter, Sessions, visitor } from "./session.ts";
 import type { Store } from "./store.ts";
 import { website } from "./website.ts";
 
@@ -82,7 +82,7 @@ function api(world: World, origin: string, cookie: string) {
       if (!address) throw new Problem("Please sign in.");
       return address;
     };
-    if (req.method === "POST") allow(limits.visitor, req.socket.remoteAddress ?? "");
+    if (req.method === "POST") allow(limits.visitor, visitor(req.socket.remoteAddress, String(req.headers["x-forwarded-for"] ?? "")));
 
     switch (`${req.method} ${what}${id ? "/:id" : ""}${verb ? "/" + verb : ""}`) {
       case "GET config":

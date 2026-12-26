@@ -22,6 +22,11 @@ const pepper = secret("pepper", missing);
 const keypair = Keypair.fromSecret(secret("relayer", missing));
 const prover = new Prover();
 await prover.ready;
+// Nothing works without it. Whatever keeps us running starts both again.
+prover.stopped.then(() => {
+  console.error("The prover stopped.");
+  process.exit(1);
+});
 
 const [real, simulated] = [deployment("gmail"), deployment("simulated")];
 const sender = new Sender(real.rpc, real.passphrase, keypair);
@@ -49,6 +54,6 @@ site(
   { service, store: realStore, address, open: !!mail, delay: real.delay },
   { service: practiceService, store: practiceStore, address: "pay@inbux.app", open: true, delay: simulated.delay, practice },
   origin,
-).listen(port, () => console.log(`Inbux is running: ${origin}`));
+).listen(port, process.env.HOST, () => console.log(`Inbux is running: ${origin}`));
 if (mail) await watch(mail, async (raw) => console.log("email", await service.receive(raw)));
 else console.log("No mailbox set up, so only practice mode works. Fill in .env to read real email.");
