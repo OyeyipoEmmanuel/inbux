@@ -1,0 +1,12 @@
+# Vercel is the public address. It proves itself with a secret, and only then is its word
+# about the visitor's address believed. Nobody else gets in this way.
+35-225-28-34.sslip.io {
+	@vercel header X-Origin-Secret {$ORIGIN_SECRET}
+	handle @vercel {
+		reverse_proxy 127.0.0.1:4321 {
+			header_up X-Forwarded-For {header.X-Real-Ip}
+			header_up -X-Origin-Secret
+		}
+	}
+	respond 404
+}

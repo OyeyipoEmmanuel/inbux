@@ -1,0 +1,1 @@
+Vercel passes every page on to the server.
