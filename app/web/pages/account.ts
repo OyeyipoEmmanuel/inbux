@@ -51,7 +51,7 @@ export const account: Page = async ({ config, redraw }) => {
   const a = await get<Account>("/account").catch(() => undefined);
   if (!a) {
     before = undefined;
-    return h("section", { class: "card door" }, h("span", { class: "door-mark" }, icons.logo()),
+    return h("section", { class: "card door" }, icons.logo(),
       h("h1", {}, "Sign in to Inbux"), h("p", { class: "soft" }, "Use the passkey you made on this device."), signInButton("Sign in", ""),
       h("p", { class: "door-end" }, h("a", { href: link("/open") }, "Open an account"), h("a", { href: link("/recover") }, "I lost my passkey")));
   }

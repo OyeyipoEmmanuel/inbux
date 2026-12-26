@@ -25,9 +25,9 @@ export async function animate(root: HTMLElement, page: AbortSignal) {
     gsap.timeline({ defaults: { ease: "power4.out" }, onComplete: () => title.revert() })
       .set(one(".hero"), { visibility: "visible" })
       .from(title.words, { yPercent: 110, duration: 0.9, stagger: 0.05 })
-      .from(one(".hero-text").querySelectorAll(".lead, .row"), { y: 18, autoAlpha: 0, duration: 0.8, stagger: 0.08 }, 0.3)
-      .from(one(".stage"), { y: 90, autoAlpha: 0, duration: 1.1 }, 0.4);
-    gsap.fromTo(".stage-phone .phone", { y: 0 }, { y: -36, ease: "none", scrollTrigger: { trigger: one(".stage"), start: "top 40%", end: "bottom top", scrub: 0.4 } });
+      .from(".hero .lead", { y: 18, autoAlpha: 0, duration: 0.8 }, 0.3)
+      .from(".mail", { y: 60, autoAlpha: 0, duration: 1 }, 0.35)
+      .from(".hero-end", { autoAlpha: 0, duration: 0.6 }, 0.8);
 
     // Section titles, one line after another.
     for (const h of all("[data-title]")) {

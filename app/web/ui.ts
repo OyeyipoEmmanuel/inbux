@@ -35,7 +35,11 @@ export const icons = {
   lock: () => icon("M6 11h12v9H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"),
   wallet: () => icon("M4 7.5h13.5a2 2 0 0 1 2 2V18a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 18zM4 7.5l11-3v3M16 13.5h.01"),
   out: () => icon("M8 16L17 7M9 7h8v8"),
-  logo: () => svg("svg", { viewBox: "0 0 32 32", fill: "currentColor", "aria-hidden": "true" }, svg("path", { d: "M6 5h20a5 5 0 0 1 4.9 4L18.2 17.6a4 4 0 0 1-4.4 0L1.1 9A5 5 0 0 1 6 5zM1 13.2l10.9 7.3a7.4 7.4 0 0 0 8.2 0L31 13.2V22a5 5 0 0 1-5 5H6a5 5 0 0 1-5-5z" })),
+  logo: () =>
+    svg("svg", { viewBox: "0 0 32 32", "aria-hidden": "true" },
+      svg("rect", { width: "32", height: "32", rx: "9", fill: "#2447ff" }),
+      svg("path", { d: "M7.5 11.5l8.5 6.8 8.5-6.8", fill: "none", stroke: "#fff", "stroke-width": "3.2", "stroke-linecap": "round", "stroke-linejoin": "round" }),
+      svg("circle", { cx: "16", cy: "23.4", r: "2", fill: "#ffc53d" })),
 };
 
 const RIDGES = ["M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4", "M14 13.12c0 2.38 0 6.38-1 8.88", "M17.29 21.02c.12-.6.43-2.3.5-3.02",

@@ -1,7 +1,6 @@
 import { link, practice } from "../api.ts";
 import type { Page } from "../app.ts";
 import { hero } from "../hero.ts";
-import { phone } from "../screens.ts";
 import { face, fingerprint, h, icons, lines, receipt, sum } from "../ui.ts";
 import { signInButton } from "./open.ts";
 
@@ -27,6 +26,10 @@ const QUESTIONS = [
   ["What if Inbux shuts down?", "You can still take your money out. Our rescue tool needs only your Gmail and your recovery code, and none of our servers."],
   ["Does it work with other email?", "Only Gmail for now."],
 ] as const;
+
+/** Its screens are drawn in full, so they always look like the real pages. */
+const phone = (screens: Node[]) =>
+  h("div", { class: "phone", "aria-hidden": "true" }, h("div", { class: "glass" }, h("p", { class: "clock" }, "9:41", h("i", {})), screens));
 
 export const home: Page = ({ config, page, shown }) => {
   if (practice()) {
@@ -61,11 +64,6 @@ export const home: Page = ({ config, page, shown }) => {
 
   const node = h("div", { class: "home" },
     top.node,
-
-    h("section", { class: "facts", "aria-label": "In numbers" },
-      h("p", {}, h("b", {}, "5 seconds"), "is typical, once you approve"),
-      h("p", {}, h("b", {}, "$0 in fees"), "We pay what the network charges"),
-      h("p", {}, h("b", {}, "No new app"), "for you or the person you pay")),
 
     h("section", { class: "story", id: "how" },
       h("div", { class: "story-in" },
