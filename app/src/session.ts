@@ -77,9 +77,10 @@ export class Sessions {
     return verify("sha256", signed, { key, dsaEncoding: "ieee-p1363" }, a.signature);
   }
 
-  start(address: string): string {
+  /** `code` names the passkey that signed in. */
+  start(code: string): string {
     const token = randomBytes(32).toString("base64url");
-    this.sessions.set(token, address);
+    this.sessions.set(token, code);
     return token;
   }
   who(token: string | undefined) {

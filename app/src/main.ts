@@ -43,16 +43,16 @@ const practice = new Practice();
 const practiceStore = store(simulated);
 const practiceService = new Service({
   inbux: await Inbux.connect(simulated, keypair, sender), prover, store: practiceStore, pepper,
-  url: `${origin}/practice`, address: "pay@inbux.app", send: practice.deliver, lookup: practice.gmail.lookup,
+  url: `${origin}/practice`, address, send: practice.deliver, lookup: practice.gmail.lookup,
 });
 
 for (const s of [service, practiceService]) {
-  s.resume();
+  s.resume().catch(console.error);
   setInterval(() => s.settle().catch(console.error), 15_000).unref();
 }
 site(
   { service, store: realStore, address, open: !!mail, delay: real.delay },
-  { service: practiceService, store: practiceStore, address: "pay@inbux.app", open: true, delay: simulated.delay, practice },
+  { service: practiceService, store: practiceStore, address, open: true, delay: simulated.delay, practice },
   origin,
 ).listen(port, process.env.HOST, () => console.log(`Inbux is running: ${origin}`));
 if (mail) await watch(mail, async (raw) => console.log("email", await service.receive(raw)));

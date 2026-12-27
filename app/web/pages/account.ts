@@ -1,4 +1,4 @@
-import { get, link, post, practice } from "../api.ts";
+import { get, link, post, practice, Refusal } from "../api.ts";
 import { go, type Page } from "../app.ts";
 import { compose } from "../compose.ts";
 import { journey, type View } from "../journey.ts";
@@ -86,11 +86,13 @@ function follower(from: string, close: () => void, changed: () => void) {
     await post(`/requests/${r.id}/approve`, approval).finally(changed);
   }, "wide");
 
-  const view = (r: Payment | undefined, asked: { subject: string; write: () => void } | undefined, gift: boolean): View => {
+  const view = (r: Payment | undefined, asked: { subject: string; write: () => void; since: number } | undefined, gift: boolean): View => {
     if (!r) {
       return {
         state: "busy", title: "Waiting for your email", steps,
-        text: practice() ? "Press Send in the practice mailbox. This moves on by itself."
+        text: asked && Date.now() - asked.since > 90_000 && !practice()
+          ? `Still nothing. Check that you sent it from ${from} and did not change the subject.`
+          : practice() ? "Press Send in the practice mailbox. This moves on by itself."
           : `Press Send in Gmail, from ${from}, then come back here. This moves on by itself.`,
         end: () => h("div", { class: "row" }, asked && quiet("Write it again", asked.write), quiet("Cancel", close)),
       };
@@ -112,7 +114,10 @@ function follower(from: string, close: () => void, changed: () => void) {
 }
 
 export const account: Page = async ({ config, page, redraw }) => {
-  const first = await get<Account>("/account").catch(() => undefined);
+  const first = await get<Account>("/account").catch((e) => {
+    if (e instanceof Refusal && e.status === 401) return;
+    throw e;
+  });
   if (!first) {
     before = undefined;
     return h("section", { class: "card door" }, icons.logo(),
@@ -136,7 +141,7 @@ export const account: Page = async ({ config, page, redraw }) => {
     if (error.textContent) return;
     const subject = `Send $${n} to ${who}`;
     const write = () => compose(config.address, subject, a.address);
-    following = { asked: { subject, write }, seen: new Set(a.activity.map((r) => r.id)) };
+    following = { asked: { subject, write, since: Date.now() }, seen: new Set(a.activity.map((r) => r.id)) };
     follow();
     write();
   };
@@ -148,7 +153,7 @@ export const account: Page = async ({ config, page, redraw }) => {
     h("button", { type: "submit", class: "wide" }, practice() ? "Put it in the mailbox" : "Write it in Gmail", icons.arrow()),
     h("p", { class: "small soft" }, "Nothing moves until you approve it with your passkey. A Stellar address works too."));
 
-  let following: { id?: string; asked?: { subject: string; write: () => void }; seen: Set<string> } | undefined;
+  let following: { id?: string; asked?: { subject: string; write: () => void; since: number }; seen: Set<string> } | undefined;
   const closed = new Set<string>();
   const close = () => {
     if (following?.id) closed.add(following.id);
@@ -246,6 +251,7 @@ export const account: Page = async ({ config, page, redraw }) => {
   const look = async () => {
     const news = await get<Live>("/activity");
     if (live(news) === seen) {
+      if (following && !following.id) follow();
       if (Date.now() - loaded > 30_000) await load();
       return;
     }
@@ -265,7 +271,7 @@ export const account: Page = async ({ config, page, redraw }) => {
     try {
       await look();
     } catch (e) {
-      if ((e as Error).message !== "Please sign in.") throw e;
+      if (!(e instanceof Refusal && e.status === 401)) throw e;
       redraw();
       return null;
     }

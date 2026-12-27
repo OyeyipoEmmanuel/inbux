@@ -15,16 +15,19 @@ async function sha256(...parts: Uint8Array[]) {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", all));
 }
 
+const NONE = "This browser cannot use passkeys. Open this page in Chrome or Safari instead.";
+
 function explain(e: unknown): Error {
   const name = (e as Error).name;
   if (name === "NotAllowedError") return new Error("The fingerprint prompt was closed or took too long. Please try again.");
+  if (name === "InvalidStateError") return new Error("Another prompt is still open. Close it and try again.");
   if (name === "NotSupportedError") return new Error("This device cannot make the kind of passkey we need. Try your phone.");
   if (name === "SecurityError") return new Error("Passkeys do not work on this web address.");
   return e as Error;
 }
 
 export async function create(name: string) {
-  if (!window.PublicKeyCredential) throw new Error("This browser does not support passkeys.");
+  if (!window.PublicKeyCredential) throw new Error(NONE);
   const made = (await navigator.credentials
     .create({
       publicKey: {
@@ -63,6 +66,7 @@ export function compact(der: Uint8Array): Uint8Array {
 }
 
 async function sign(challenge: Uint8Array, credentials: string[]) {
+  if (!window.PublicKeyCredential) throw new Error(NONE);
   const got = (await navigator.credentials
     .get({
       publicKey: {

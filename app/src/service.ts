@@ -5,10 +5,13 @@ import { emailArgument, Refused, Unconfirmed, type Approval, type Inbux, type Re
 import { BadMail, readMail, type KeyLookup, type SignedMail } from "./dkim.ts";
 import { letter, type Letter } from "./letters.ts";
 import type { Identity, Prover, Proven } from "./prover.ts";
-import type { Request, Store } from "./store.ts";
+import type { Gift, Request, Store } from "./store.ts";
 
 const HOUR = 60 * 60;
 const EMAILS_PER_HOUR = 20;
+const EMAILS_PER_DAY = 60;
+/** With more emails than this in line, a new one would wait for minutes. */
+const LONGEST_LINE = 6;
 /** Test dollars for each new account, and for each press of "Add money". */
 const WELCOME = 50n * 10n ** 7n;
 
@@ -23,6 +26,9 @@ const REASONS: Record<number, string> = {
   10: "The approval took too long. Please try again.",
   11: "The approval was for something else. Please try again.",
   16: "There is nothing to cancel.",
+  13: "That amount is not possible.",
+  14: "That money is not waiting any more.",
+  15: "They have opened their account, so the money is theirs now.",
   12: "There is not enough money in your account.",
   18: "Money cannot be sent to that address.",
 };
@@ -93,7 +99,8 @@ export class Service {
     } catch {
       return "ignored: not a Gmail address";
     }
-    if (store.countSince(sender.address, now() - HOUR) >= EMAILS_PER_HOUR) return "ignored: too many emails";
+    const many = store.countSince(sender.address, now() - HOUR) >= EMAILS_PER_HOUR || store.countSince(sender.address, now() - 24 * HOUR) >= EMAILS_PER_DAY;
+    if (many) return "ignored: too many emails, please wait an hour";
 
     const command = parse(mail.subject);
     const request: Request = {
@@ -115,6 +122,16 @@ export class Service {
       proof: null, tx: null, error: null, gift: null, approval: null, resources: null,
     };
     if (!store.add(request)) return "ignored: seen before";
+    return this.handle(request, sender);
+  }
+
+  /** Whether a new email would be read soon. */
+  get busy() {
+    return this.o.prover.queue >= LONGEST_LINE;
+  }
+
+  private async handle(request: Request, sender: Identity): Promise<string> {
+    const { store } = this.o;
     try {
       await this.start(request, sender);
     } catch (e) {
@@ -147,6 +164,14 @@ export class Service {
         return store.update(r.id, { status: "done" });
       }
       if (r.kind === "recover" && !account) throw new Problem(REASONS[7]!);
+      if (r.kind === "recover") {
+        // Asked before, but we may have missed it.
+        const asked = await inbux.read("recovery", { id });
+        if (asked && Buffer.from(asked.passkey).equals(passkey.passkey)) {
+          await this.recovering(r, id, passkey.code);
+          return store.update(r.id, { status: "done" });
+        }
+      }
       const proven = await prover.prove("own", Buffer.from(r.signed), sender.code);
       const subject = Buffer.from(r.subject.toLowerCase());
       store.update(r.id, { status: "sending" });
@@ -206,7 +231,8 @@ export class Service {
       id, kind: r.kind, status: r.status, from: r.sender, to: r.recipient, amount: dollars(BigInt(r.units!)),
       digest: r.digest, until: r.time + HOUR, now: now(), tx: r.tx, error: r.error, times: JSON.parse(r.times),
       ready: r.proof !== null, waiting: r.gift !== null && store.gift(r.gift)?.status === "waiting",
-      credentials: store.credentialsOf(r.sender), passphrase, contract, site,
+      // Whoever got the money may see this page too, and has no use for them.
+      credentials: r.status === "waiting" ? store.credentialsOf(r.sender) : [], passphrase, contract, site,
     };
   }
 
@@ -237,14 +263,14 @@ export class Service {
     return this.view(id)!;
   }
 
-  /** After a restart: picks up requests that were being sent. */
-  resume() {
-    const { store } = this.o;
+  /** After a restart: picks up what was interrupted. */
+  async resume() {
+    const { store, prover, pepper } = this.o;
+    const unproven = store.unproven(now() - HOUR);
     for (const r of store.inStatus("sending")) {
-      if (r.kind === "open" || r.kind === "recover") {
-        store.update(r.id, { status: "failed", error: "We were interrupted. Please send the email again." });
-      } else store.update(r.id, { status: r.tx ? "unconfirmed" : "waiting" });
+      if (r.kind === "pay" || r.kind === "withdraw") store.update(r.id, { status: r.tx ? "unconfirmed" : "waiting" });
     }
+    for (const r of unproven) await this.handle(r, await prover.identify(r.sender, pepper));
   }
 
   private settling = false;
@@ -255,6 +281,7 @@ export class Service {
     try {
       await this.settlePayments();
       await this.settleRecoveries();
+      await this.settleGifts();
     } finally {
       this.settling = false;
     }
@@ -280,14 +307,36 @@ export class Service {
     }
   }
 
+  /** Hands over money whose recipient opened an account while it was being sent. */
+  private async settleGifts() {
+    for (const g of this.o.store.giftsToCollect()) await this.collect(g);
+  }
+  /** True if the recipient has the money now. */
+  private async collect(g: Gift): Promise<boolean> {
+    const { inbux, store } = this.o;
+    try {
+      await inbux.call("collect", { gift: BigInt(g.number) });
+    } catch (e) {
+      if (!(e instanceof Refused)) console.error(e);
+      // Taken back, or handed over without us. Anything else is tried again later.
+      if (e instanceof Refused && e.code === 14) store.closeGift(g.number, "collected");
+      return false;
+    }
+    store.closeGift(g.number, "collected");
+    return true;
+  }
+
   /** Looks up transactions whose result we did not see. */
   private async settlePayments() {
     const { inbux, store } = this.o;
     for (const r of store.inStatus("unconfirmed")) {
       const result = await inbux.sender.result(r.tx!, 2);
       if (result?.ok) await this.finish(r, { ...result, value: inbux.value(r.kind, result) });
-      // Its own time limit is one minute, so after two it can no longer happen.
-      else if (result || r.time < now() - 2 * HOUR) store.update(r.id, { status: "failed", error: "Stellar refused it." });
+      else if (result) store.update(r.id, { status: "failed", error: "Stellar refused it." });
+      else if (await inbux.sender.lost(r.tx!, JSON.parse(r.times).approved / 1000)) {
+        // The email is still unused, so the owner can approve it once more.
+        store.update(r.id, { status: "waiting", tx: null, error: "Stellar was too busy to take it. Please approve it again." });
+      }
     }
   }
 
@@ -425,9 +474,8 @@ export class Service {
     const account = Buffer.from(sender.id, "hex");
     const lines = [];
     for (const g of store.giftsFor(sender.address)) {
-      await inbux.call("collect", { gift: BigInt(g.number) });
-      store.closeGift(g.number, "collected");
-      lines.push(`You received ${dollars(BigInt(g.units))} from ${g.sender}.`);
+      // The account is open either way, so a problem here must not look like a failure.
+      if (await this.collect(g)) lines.push(`You received ${dollars(BigInt(g.units))} from ${g.sender}.`);
     }
     if (store.fund(sender.address)) {
       try {

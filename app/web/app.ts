@@ -1,5 +1,5 @@
 /** Finds the page for the address and draws it. */
-import { get, link, practice } from "./api.ts";
+import { get, link, practice, Refusal } from "./api.ts";
 import { mailbox } from "./mailbox.ts";
 import { account } from "./pages/account.ts";
 import { home } from "./pages/home.ts";
@@ -57,7 +57,22 @@ function shell(config: Config): HTMLElement {
   return main;
 }
 
-async function draw() {
+async function draw(): Promise<void> {
+  const here = location.pathname;
+  try {
+    await show();
+  } catch (e) {
+    if (!(e instanceof Refusal)) console.warn(e);
+    if (location.pathname !== here) return;
+    const again = h("button", { type: "button", class: "wide", onclick: () => draw() }, "Try again");
+    const sorry = h("div", { class: "card sheet-page stack" }, h("h1", {}, "Inbux is not answering"),
+      h("p", { class: "soft" }, "Your money is safe: it lives on Stellar, not on this website. Check your connection and try again."), again);
+    if (frame) frame.main.replaceChildren(sorry);
+    else document.querySelector("#app")!.replaceChildren(h("main", {}, sorry));
+  }
+}
+
+async function show() {
   leave.abort();
   leave = new AbortController();
   const page = leave.signal;
@@ -66,9 +81,9 @@ async function draw() {
   if (frame?.practice !== practice()) frame = { practice: practice(), main: shell(config) };
   const path = location.pathname.replace(/^\/practice/, "");
   const after: (() => void)[] = [];
-  const [match, show] = PAGES.map(([p, s]) => [p.exec(path), s] as const).find(([m]) => m) ?? [];
-  const content = show
-    ? await show({ config, page, id: match?.[1] ?? "", redraw: draw, shown: (then) => after.push(then) })
+  const [match, build] = PAGES.map(([p, s]) => [p.exec(path), s] as const).find(([m]) => m) ?? [];
+  const content = build
+    ? await build({ config, page, id: match?.[1] ?? "", redraw: draw, shown: (then) => after.push(then) })
     : h("div", { class: "card sheet-page stack" }, h("h1", {}, "There is no page here"), h("p", { class: "soft" }, "The link may be old or incomplete."), h("a", { class: "button wide", href: link("/") }, "Go to the start"));
   if (page.aborted) return;
   const landing = path === "" || path === "/";
@@ -97,4 +112,4 @@ addEventListener("click", (e) => {
   }
   go(a.pathname);
 });
-draw().catch(() => document.querySelector("#app")!.replaceChildren(h("main", {}, h("h1", {}, "Inbux is not answering"), h("p", {}, "Please reload the page in a minute."))));
+draw();

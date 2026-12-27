@@ -72,7 +72,7 @@ export function hero(still: boolean, start: { text: string; href: string }, addr
       h("div", { class: "mail-end" }, send, error, h("ol", { class: "trail" }, trail))),
     h("div", { class: "hero-end" },
       h("div", { class: "hero-more" },
-        h("div", { class: "row" }, h("a", { class: "button big", href: start.href }, start.text), h("a", { class: "button quiet big", href: "#how" }, "How it works")),
+        h("div", { class: "row" }, h("a", { class: "button big", href: start.href }, start.text), h("a", { class: "button quiet big", href: start.href === "/practice" ? "#how" : "/practice" }, start.href === "/practice" ? "How it works" : "Try it without your Gmail")),
         h("ul", { class: "facts" }, FACTS.map(([what, why]) => h("li", {}, h("b", {}, what), h("span", {}, why))))),
       slip));
 

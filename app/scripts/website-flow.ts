@@ -71,7 +71,7 @@ try {
     await page.goto(`${base}/open`);
     await page.getByLabel("Your Gmail address").fill("not an address");
     await button("Create my passkey").click();
-    await page.getByText("Please enter a Gmail address.").waitFor();
+    await page.getByText("Please enter a Gmail address").waitFor();
     await page.getByLabel("Your Gmail address").fill("maria@gmail.com");
     await button("Create my passkey").click();
     await heading("Now send one email");

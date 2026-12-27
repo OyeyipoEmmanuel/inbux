@@ -20,11 +20,12 @@ const CHEATS = [
   ["Pay it twice", "This email was already used"],
 ] as const;
 const QUESTIONS = [
+  ["Is this real money?", "Not yet. Inbux runs on Stellar’s test network, with test dollars. Every new account gets $50 to try it."],
   ["Can Inbux read my inbox?", "No. We only see the emails you send to us, and we never ask for your Gmail password."],
   ["What if they never open an account?", "The money waits for them. Until they open one, you can take it back."],
   ["What if someone gets into my Gmail?", "They still need your fingerprint or face to pay anyone. If they ask for a new passkey, it takes 7 days. We warn you, and your current passkey can cancel it."],
   ["What if Inbux shuts down?", "You can still take your money out. Our rescue tool needs only your Gmail and your recovery code, and none of our servers."],
-  ["Does it work with other email?", "Only Gmail for now."],
+  ["Does it work with other email?", "Only Gmail for now. Without one, practice mode gives you a stand-in mailbox."],
 ] as const;
 
 /** Its screens are drawn in full, so they always look like the real pages. */
@@ -35,7 +36,7 @@ export const home: Page = ({ config, page, shown }) => {
   if (practice()) {
     return h("div", { class: "stack" },
       h("h1", {}, "Try it without your own email"),
-      h("p", { class: "lead" }, "The mailbox on this page stands in for Gmail. Your fingerprint, the private proof and the payment on Stellar are real."),
+      h("p", { class: "lead" }, "The mailbox on this page stands in for Gmail. Your fingerprint, the private proof and the payment on Stellar’s test network are real."),
       h("div", { class: "row" }, h("a", { class: "button", href: link("/open") }, "Open a practice account"), signInButton()),
       receipt({ from: "maria@gmail.com", to: "joanne@gmail.com", amount: "$20", state: "Example" }));
   }
@@ -112,7 +113,7 @@ export const home: Page = ({ config, page, shown }) => {
     h("section", { class: "heist", id: "cheat" },
       h("div", { class: "head" }, title("Go on, try to steal it"),
         h("p", { class: "lead" }, "Make a payment, then tamper with it. Our site really sends the forgery to Stellar, and the contract decides."),
-        h("div", { class: "row" }, h("a", { class: "button big", href: start.href }, "Try to cheat"),
+        h("div", { class: "row" }, h("a", { class: "button big", href: "/practice" }, "Try to cheat"),
           config.examples.refused && h("a", { class: "button quiet big", href: config.examples.refused, ...outside }, "See a real refusal"))),
       h("div", { class: "tries" }, h("p", { class: "tries-top" }, h("span", {}, "Tampered payment"), h("span", {}, "Contract")),
         CHEATS.map(([what, why]) => h("div", { class: "try" }, h("p", {}, h("b", {}, what), h("span", {}, why)), h("span", { class: "pill bad" }, "Refused"))))),
@@ -125,8 +126,9 @@ export const home: Page = ({ config, page, shown }) => {
         h("div", { class: "row" }, h("a", { class: "button big white", href: start.href }, start.text), h("a", { class: "button big clear", href: "/account" }, "Sign in"))),
       h("nav", { "aria-label": "Footer" },
         h("a", { class: "brand", href: "/" }, icons.logo(), "Inbux"),
-        h("div", {}, h("h3", {}, "Product"), h("a", { href: "#how" }, "How it works"), h("a", { href: "#safety" }, "Security"), h("a", { href: "#cheat" }, "Try to cheat")),
+        h("div", {}, h("h3", {}, "Product"), h("a", { href: "#how" }, "How it works"), h("a", { href: "#safety" }, "Security"), h("a", { href: "#cheat" }, "Try to cheat"), h("a", { href: "/practice" }, "Practice mode")),
         h("div", {}, h("h3", {}, "Account"), h("a", { href: start.href }, start.text), h("a", { href: "/account" }, "Sign in"), h("a", { href: "/recover" }, "Lost my passkey"))),
+      h("p", { class: "foot-end" }, "Inbux runs on Stellar’s test network. No real money is used."),
       h("div", { class: "word", "aria-hidden": "true" }, [..."inbux"].map((c) => h("span", {}, h("i", {}, c))))));
 
   shown(() => {

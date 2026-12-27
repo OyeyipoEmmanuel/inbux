@@ -27,6 +27,8 @@ export type KeyLookup = (selector: string) => Promise<KeyObject>;
 
 const cache = new Map<string, { key: KeyObject; until: number }>();
 export const gmailKey: KeyLookup = async (selector) => {
+  // Anyone can write anything here, and a name that DNS cannot hold is not Gmail's.
+  if (!/^[a-z0-9_-]{1,63}$/i.test(selector)) throw new BadMail("Gmail has no key by that name");
   const known = cache.get(selector);
   if (known && known.until > Date.now()) return known.key;
   const records = await resolveTxt(`${selector}._domainkey.gmail.com`).catch((e) => {
@@ -36,6 +38,7 @@ export const gmailKey: KeyLookup = async (selector) => {
   });
   const p = records.map((r) => r.join("")).join("").match(/(?:^|;)\s*p=([A-Za-z0-9+/=\s]+)/)?.[1];
   if (!p) throw new BadMail("Gmail does not publish the key this email was signed with");
+  if (cache.size > 100) cache.clear();
   const key = createPublicKey({ key: Buffer.from(p, "base64"), format: "der", type: "spki" });
   cache.set(selector, { key, until: Date.now() + 60 * 60 * 1000 });
   return key;

@@ -181,6 +181,9 @@ input::placeholder { color: #6d7480; opacity: 1; }
 @keyframes fill { from { fill: #fff; } }
 @keyframes breathe { to { opacity: 0.35; } }
 
+#connection { position: fixed; z-index: 50; left: 50%; bottom: 20px; translate: -50% 0; padding: 12px 20px; border-radius: 99px; background: var(--ink); color: #fff; font-size: 0.94rem; font-weight: 550; white-space: nowrap; box-shadow: var(--shadow); }
+#connection:empty { display: none; }
+
 /* Opening and recovering an account */
 .sheet-page, .door { max-width: 520px; margin-inline: auto; padding: 32px; }
 .with-mailbox .sheet-page { margin-inline: 0; max-width: none; }
@@ -475,6 +478,7 @@ details[open] > summary i { rotate: 45deg; }
 .foot-call .title { max-width: 12em; font-size: clamp(2.4rem, 5.6vw, 4.6rem); }
 .foot-call .row { justify-content: center; }
 .foot nav { display: grid; grid-template-columns: 1fr auto auto; gap: 40px clamp(48px, 8vw, 120px); margin-top: clamp(80px, 10vw, 140px); padding-top: 40px; border-top: 1px solid rgb(255 255 255 / 0.14); }
+.foot-end { margin-top: 40px; color: rgb(255 255 255 / 0.72); font-size: 0.93rem; }
 .foot .brand { align-self: start; color: #fff; }
 .foot nav div { display: grid; gap: 2px; align-content: start; }
 .foot nav h3 { font-size: 0.95rem; margin-bottom: 8px; letter-spacing: 0; }
@@ -541,3 +545,4 @@ details[open] > summary i { rotate: 45deg; }
   .checks li { grid-template-columns: 28px 1fr; }
   .checks time { grid-column: 2; }
 }
+@media (max-width: 360px) { .bar-end .sign:not(:only-child) { display: none; } }

@@ -19,7 +19,7 @@ export function mailSettings(env = process.env): MailSettings | undefined {
 }
 
 export function sender({ user, pass, smtp, address }: MailSettings) {
-  const transport = createTransport({ host: smtp, port: 465, secure: true, auth: { user, pass } });
+  const transport = createTransport({ host: smtp, port: 465, secure: true, auth: { user, pass }, connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000 });
   return ({ to, subject, text, html, replyTo }: Letter) =>
     transport.sendMail({
       from: { name: "Inbux", address },
@@ -30,8 +30,12 @@ export function sender({ user, pass, smtp, address }: MailSettings) {
     });
 }
 
+const TRIES = 3;
+
 /** Hands every unread email to `receive`, forever. Reconnects when the line drops. */
 export async function watch(settings: MailSettings, receive: (raw: Buffer) => Promise<unknown>) {
+  /** Emails that failed on our side, so that one we can never read does not hold up the rest. */
+  const failed = new Map<number, number>();
   for (let wait = 1; ; wait = Math.min(wait * 2, 60)) {
     const client = new ImapFlow({
       host: settings.imap, port: 993, secure: true, logger: false,
@@ -54,7 +58,16 @@ export async function watch(settings: MailSettings, receive: (raw: Buffer) => Pr
           const unread = (await client.search({ seen: false }, { uid: true })) || [];
           for (const uid of unread) {
             const mail = await client.fetchOne(uid, { source: { maxLength: 256 * 1024 } }, { uid: true });
-            if (mail && mail.source) await receive(mail.source);
+            try {
+              if (mail && mail.source) await receive(mail.source);
+              failed.delete(uid);
+            } catch (e) {
+              const tries = (failed.get(uid) ?? 0) + 1;
+              failed.set(uid, tries);
+              if (tries < TRIES) throw e;
+              console.error("gave up on an email:", (e as Error).message);
+              failed.delete(uid);
+            }
             await client.messageFlagsAdd(uid, ["\\Seen"], { uid: true });
           }
         }

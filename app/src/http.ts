@@ -20,6 +20,8 @@ export interface World {
   practice?: Practice;
 }
 
+class SignedOut extends Problem {}
+
 type Body = Record<string, unknown>;
 
 async function body(req: IncomingMessage): Promise<Body> {
@@ -67,7 +69,7 @@ const CHEATS = ["amount", "recipient", "again"];
 function api(world: World, origin: string, cookie: string) {
   const { service, store, practice } = world;
   const sessions = new Sessions(origin);
-  const limits = { visitor: new Limiter(120), cheats: new Limiter(10), allCheats: new Limiter(300), dollars: new Limiter(3), mail: new Limiter(300) };
+  const limits = { visitor: new Limiter(120), cheats: new Limiter(10), allCheats: new Limiter(300), dollars: new Limiter(3), mail: new Limiter(300), visitorMail: new Limiter(40) };
   const allow = (limiter: Limiter, key: string) => {
     if (!limiter.allow(key)) throw new Problem("That is a lot of tries. Please wait an hour.");
   };
@@ -78,11 +80,14 @@ function api(world: World, origin: string, cookie: string) {
     const [what, id, verb] = path as [string?, string?, string?];
     const token = req.headers.cookie?.match(new RegExp(`(?:^|; )${cookie}=([\\w-]+)`))?.[1];
     const me = () => {
-      const address = sessions.who(token);
-      if (!address) throw new Problem("Please sign in.");
+      // Asked every time, because a recovered account belongs to another passkey.
+      const code = sessions.who(token);
+      const address = code && store.passkey(code)?.address;
+      if (!address) throw new SignedOut("Please sign in.");
       return address;
     };
-    if (req.method === "POST") allow(limits.visitor, visitor(req.socket.remoteAddress, String(req.headers["x-forwarded-for"] ?? "")));
+    const from = visitor(req.socket.remoteAddress, String(req.headers["x-forwarded-for"] ?? ""));
+    if (req.method === "POST") allow(limits.visitor, from);
 
     switch (`${req.method} ${what}${id ? "/:id" : ""}${verb ? "/" + verb : ""}`) {
       case "GET config":
@@ -110,7 +115,7 @@ function api(world: World, origin: string, cookie: string) {
         if (!known || !passkey) throw new Problem("That passkey does not control an account yet.");
         if (!sessions.check(passkey, signed(b))) throw new Problem("That did not work. Please try again.");
         if (!(await service.controls(known.address, passkey))) throw new Problem("That passkey does not control an account.");
-        setCookie(res, sessions.start(known.address), 24 * 60 * 60);
+        setCookie(res, sessions.start(known.code), 24 * 60 * 60);
         return { address: known.address };
       }
       case "POST session/:id":
@@ -157,6 +162,8 @@ function api(world: World, origin: string, cookie: string) {
         if (typeof subject !== "string" || subject.length > 200 || !/^[\x20-\x7e]*$/.test(subject)) {
           throw new Problem("Use a short subject with plain letters.");
         }
+        if (service.busy) throw new Problem("Many people are trying Inbux right now. Please send it again in a minute.");
+        allow(limits.visitorMail, from);
         allow(limits.mail, "");
         return { outcome: await service.receive(practice.write(id!, subject)) };
       }
@@ -176,15 +183,16 @@ export function site(real: World | undefined, practice: World, origin: string) {
   const realApi = real && api(real, origin, "inbux");
   const practiceApi = api(practice, origin, "practice");
 
-  return createServer(async (req, res) => {
+  const answer = async (req: IncomingMessage, res: ServerResponse) => {
     const send = (status: number, type: string, content: string | Buffer, cache = "no-store") => {
       res.writeHead(status, { ...headers, "content-type": type, "cache-control": cache });
       res.end(content);
     };
-    const path = new URL(req.url ?? "/", "http://x").pathname;
+    // Not a URL yet: "//" is a request anyone can send, and not one that URL can read.
+    const path = (req.url ?? "/").split(/[?#]/, 1)[0]!;
     if (!path.startsWith("/api/")) {
       const file = files.get(path) ?? (/\.\w+$/.test(path) ? undefined : files.get("/index.html"));
-      if (!file || req.method !== "GET") return send(404, "text/plain", "Not found");
+      if (!file || !["GET", "HEAD"].includes(req.method!)) return send(404, "text/plain", "Not found");
       const small = file.gzip && /\bgzip\b/.test(String(req.headers["accept-encoding"]));
       if (small) res.setHeader("content-encoding", "gzip");
       res.setHeader("vary", "accept-encoding");
@@ -200,8 +208,16 @@ export function site(real: World | undefined, practice: World, origin: string) {
       if (found) [status, value] = [200, found];
     } catch (e) {
       if (!(e instanceof Problem)) console.error(e);
-      [status, value] = e instanceof Problem ? [400, { error: e.message }] : [500, { error: "Something went wrong on our side." }];
+      [status, value] = e instanceof Problem ? [e instanceof SignedOut ? 401 : 400, { error: e.message }] : [500, { error: "Something went wrong on our side." }];
     }
     send(status, "application/json", JSON.stringify(value));
+  };
+  return createServer((req, res) => {
+    // One strange request must never stop the server for everyone.
+    answer(req, res).catch((e) => {
+      console.error(e);
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    });
   });
 }

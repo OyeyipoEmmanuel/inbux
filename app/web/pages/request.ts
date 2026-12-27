@@ -1,5 +1,5 @@
 /** One payment, from the email to Stellar: approve it, watch it happen, then try to cheat. */
-import { get, link, post, practice } from "../api.ts";
+import { get, link, post, practice, Refusal } from "../api.ts";
 import type { Page } from "../app.ts";
 import { mark, type State } from "../journey.ts";
 import { approve, fromHex, type ToApprove } from "../passkey.ts";
@@ -115,6 +115,10 @@ export const request: Page = ({ page, id }) => {
     return r.status === "done" || r.status === "failed" ? null : r.status === "waiting" && r.ready ? 3000 : 700;
   };
   look().then((wait) => wait !== null && setTimeout(() => repeat(page, look), wait),
-    () => root.replaceChildren(h("h1", {}, "We cannot find this payment"), h("p", {}, "The link may be incomplete. Open it again from the email.")));
+    (e) => {
+      const gone = e instanceof Refusal && e.status === 404;
+      root.replaceChildren(h("div", { class: "card sheet-page stack" }, h("h1", {}, gone ? "We cannot find this payment" : "Inbux is not answering"),
+        h("p", { class: "soft" }, gone ? "The link may be incomplete. Open it again from the email." : "Nothing has moved because of this. Check your connection and reload the page.")));
+    });
   return root;
 };

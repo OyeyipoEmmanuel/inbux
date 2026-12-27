@@ -89,6 +89,12 @@ export class Store {
   inStatus(status: Status) {
     return this.db.prepare("SELECT * FROM requests WHERE status = ?").all(status) as unknown as Request[];
   }
+  /** Emails that came after `time` and whose proof never got finished. */
+  unproven(time: number) {
+    const sql = `SELECT * FROM requests WHERE proof IS NULL AND time > ? AND
+      (status = 'waiting' OR (status = 'sending' AND kind IN ('open', 'recover'))) ORDER BY rowid`;
+    return this.db.prepare(sql).all(time) as unknown as Request[];
+  }
   countSince(sender: string, time: number): number {
     return (this.db.prepare("SELECT count(*) n FROM requests WHERE sender = ? AND time > ?").get(sender, time) as any).n;
   }
@@ -96,8 +102,9 @@ export class Store {
   addPasskey(code: string, passkey: Uint8Array, credential: string) {
     this.db.prepare("INSERT OR IGNORE INTO passkeys (code, passkey, credential) VALUES (?, ?, ?)").run(code, passkey, credential);
   }
+  /** The first to use a credential owns it: others can see its name and register it too. */
   passkeyOf(credential: string) {
-    const sql = "SELECT code, address FROM passkeys WHERE credential = ? AND address IS NOT NULL";
+    const sql = "SELECT code, address FROM passkeys WHERE credential = ? AND address IS NOT NULL ORDER BY rowid LIMIT 1";
     return this.db.prepare(sql).get(credential) as unknown as { code: string; address: string } | undefined;
   }
   passkey(code: string) {
@@ -160,6 +167,11 @@ export class Store {
   giftsFor(recipient: string) {
     const sql = "SELECT * FROM gifts WHERE recipient = ? AND status = 'waiting'";
     return this.db.prepare(sql).all(recipient) as unknown as Gift[];
+  }
+  /** Waiting gifts whose recipient has opened an account since. */
+  giftsToCollect() {
+    const sql = "SELECT * FROM gifts WHERE status = 'waiting' AND recipient IN (SELECT address FROM passkeys)";
+    return this.db.prepare(sql).all() as unknown as Gift[];
   }
   giftsFrom(sender: string) {
     const sql = "SELECT * FROM gifts WHERE sender = ? AND status = 'waiting'";

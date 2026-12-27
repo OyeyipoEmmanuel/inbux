@@ -14,7 +14,7 @@ export function signInButton(label = "Sign in", style = "quiet") {
   }, style);
 }
 
-interface Started { subject: string; address: string; sent?: boolean }
+interface Started { subject: string; address: string; sent?: number }
 type Kind = "open" | "recover";
 interface Progress { open: boolean; recovering: boolean; readyAt: number | null; active: boolean; email: { status: string; error: string | null } | null }
 
@@ -24,12 +24,12 @@ const FIRST = {
   open: {
     title: "First, your fingerprint",
     text: () => "A passkey approves every payment. It uses your fingerprint, face or device PIN, and it stays on your device. Someone who gets into your Gmail still cannot approve a payment.",
-    note: "Already have an account? Go back and choose Sign in.",
+    note: () => ["Already have an account? ", h("a", { href: link("/account") }, "Sign in"), ".", !practice() && [" No Gmail, or rather not use yours? ", h("a", { href: "/practice" }, "Try practice mode"), "."]],
   },
   recover: {
     title: "Lost your passkey?",
     text: (delay: number) => `Make a new one here, then prove the account is yours with one email. The new passkey takes over after ${wait(delay)}. The wait gives you time to stop anyone who gets into your Gmail and tries this.`,
-    note: "Still have the old passkey? Then you do not need this. Until the wait is over, the old one can cancel it.",
+    note: () => ["Still have the old passkey? Then you do not need this. Until the wait is over, the old one can cancel it."],
   },
 };
 
@@ -51,7 +51,7 @@ const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
     const input = h("input", { type: "email", name: "email", autocomplete: "email", placeholder: "name@gmail.com" });
     const start = action(kind === "open" ? "Create my passkey" : "Create a new passkey", "Waiting for you…", async () => {
       const address = practice() ? (await get(`/box/${box()}`)).you : input.value.trim().toLowerCase();
-      if (!/^[^@\s]+@gmail\.com$/.test(address)) throw new Error("Please enter a Gmail address.");
+      if (!/^[^@\s]+@gmail\.com$/.test(address)) throw new Error("Please enter a Gmail address. Only Gmail works for now.");
       const subject = (await post(`/passkeys`, await create(address)))[kind];
       sessionStorage.setItem(key, JSON.stringify({ subject, address }));
       redraw();
@@ -59,7 +59,7 @@ const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
     }, "wide");
     const { title, text, note } = FIRST[kind];
     return h("div", { class: "card sheet-page stack" }, progress(0), h("h1", {}, title), h("p", { class: "soft" }, text(config.delay)),
-      !practice() && h("label", {}, "Your Gmail address", input), start, h("p", { class: "small soft" }, note));
+      !practice() && h("label", {}, "Your Gmail address", input), start, h("p", { class: "small soft" }, ...note()));
   }
 
   const started = JSON.parse(saved) as Started;
@@ -70,7 +70,7 @@ const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
     compose(config.address, subject, address);
     // In practice mode the email is sent from this very page, so the instructions stay.
     if (practice()) return;
-    sessionStorage.setItem(key, JSON.stringify(Object.assign(started, { sent: true })));
+    sessionStorage.setItem(key, JSON.stringify(Object.assign(started, { sent: Date.now() })));
     follow(null);
   };
   const top = h("div", {}, progress(1));
@@ -95,7 +95,9 @@ const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
       track({ state: "busy", title: "We got your email", text: "Now we are making a private proof, so your address never appears on Stellar. This takes about 20 seconds.", steps: stages, over: 1 });
     } else if (started.sent) {
       track({
-        state: "busy", title: "Waiting for your email", text: "Press Send in Gmail, then come back here. This page moves on by itself.", steps: stages,
+        state: "busy", title: "Waiting for your email",
+        text: Date.now() - started.sent > 90_000 ? `Still nothing. Check that you sent it from ${address} and did not change the subject.`
+          : "Press Send in Gmail, then come back here. This page moves on by itself.", steps: stages,
         end: () => h("div", { class: "row" }, h("button", { type: "button", class: "quiet", onclick: write }, "Write it again"), again()),
       });
     }

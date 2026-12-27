@@ -1,0 +1,15 @@
+[Unit]
+Description=Back up the databases of Inbux
+
+[Service]
+Type=oneshot
+User=inbux-app
+ExecStart=/bin/sh /opt/inbux/server/backup.sh
+ProtectSystem=strict
+ReadWritePaths=/opt/inbux/.secrets /var/backups/inbux
+ProtectHome=true
+PrivateTmp=true
+PrivateNetwork=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+UMask=0077

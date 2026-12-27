@@ -60,6 +60,18 @@ export function emailArgument(proven: Proven, signature: Buffer, modulus: Buffer
   };
 }
 
+/** Asks again when the network does not answer. Only for questions, which change nothing. */
+export async function patiently<T>(ask: () => Promise<T>, tries = 3, wait = 700): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await ask();
+    } catch (e) {
+      if (i >= tries) throw e;
+      await new Promise((r) => setTimeout(r, wait * i));
+    }
+  }
+}
+
 /** Sends transactions from one funded account. */
 export class Sender {
   readonly server: rpc.Server;
@@ -72,7 +84,7 @@ export class Sender {
   }
 
   async build(...operations: xdr.Operation[]): Promise<Transaction> {
-    const source = await this.server.getAccount(this.keypair.publicKey());
+    const source = await patiently(() => this.server.getAccount(this.keypair.publicKey()));
     const builder = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: this.passphrase });
     for (const o of operations) builder.addOperation(o);
     return builder.setTimeout(60).build();
@@ -80,6 +92,8 @@ export class Sender {
 
   /** `onSend` learns the hash just before sending, so the result can be found even after a crash. */
   async submit(tx: Transaction, onSend?: (hash: string) => void): Promise<Result> {
+    // Without a record of the hash nobody can look later, so wait until the time limit is over.
+    const attempts = onSend ? 60 : 130;
     tx.sign(this.keypair);
     const hash = Buffer.from(tx.hash()).toString("hex");
     onSend?.(hash);
@@ -87,7 +101,7 @@ export class Sender {
     if (sent && sent.status !== "PENDING" && sent.status !== "DUPLICATE") {
       throw new Error(`Stellar did not take the transaction: ${sent.status}`);
     }
-    return (await this.result(hash)) ?? Promise.reject(new Unconfirmed(hash));
+    return (await this.result(hash, attempts)) ?? Promise.reject(new Unconfirmed(hash));
   }
 
   /** Waits up to 30 seconds for a transaction's result. */
@@ -99,6 +113,13 @@ export class Sender {
       ok: done.status === rpc.Api.GetTransactionStatus.SUCCESS,
       value: "returnValue" in done ? done.returnValue : undefined,
     };
+  }
+
+  /** Whether a transaction sent at `time` (in seconds) can no longer happen. False when we cannot tell. */
+  async lost(hash: string, time: number): Promise<boolean> {
+    const found = await this.server.getTransaction(hash).catch(() => undefined);
+    // Its own time limit is one minute, so two are plenty.
+    return found?.status === rpc.Api.GetTransactionStatus.NOT_FOUND && Number(found.latestLedgerCloseTime) > time + 120;
   }
 
   private last: Promise<unknown> = Promise.resolve();
@@ -113,7 +134,7 @@ export class Sender {
   send(operation: xdr.Operation, onSend?: (hash: string) => void): Promise<Result> {
     return this.inTurn(async () => {
       const tx = await this.build(operation);
-      const valid = await this.server.simulateTransaction(tx);
+      const valid = await patiently(() => this.server.simulateTransaction(tx));
       if (!rpc.Api.isSimulationSuccess(valid)) throw new Refused("error" in valid ? valid.error : "needs restoring");
       const resources = {
         fee: String(Number(BASE_FEE) + Number(valid.minResourceFee)),
@@ -157,7 +178,8 @@ export class Inbux {
   }
 
   async read(name: string, args: object): Promise<any> {
-    const sim = await this.sender.server.simulateTransaction(await this.sender.build(this.operation(name, args)));
+    const tx = await this.sender.build(this.operation(name, args));
+    const sim = await patiently(() => this.sender.server.simulateTransaction(tx));
     if (rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
     return this.spec.funcResToNative(name, sim.result!.retval);
   }

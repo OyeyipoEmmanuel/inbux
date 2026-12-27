@@ -25,6 +25,9 @@ function binary(): string {
   return found;
 }
 
+/** A proof takes about 20 seconds on a small server. */
+const STUCK = 120_000;
+
 export class Prover {
   private process: ChildProcess;
   private waiting: { resolve: (v: any) => void; reject: (e: Error) => void }[] = [];
@@ -36,6 +39,7 @@ export class Prover {
     this.ready = this.next();
     createInterface({ input: this.process.stdout! }).on("line", (line) => {
       const request = this.waiting.shift();
+      this.watchFirst();
       const answer = JSON.parse(line);
       if (answer.error) request?.reject(new Error(answer.error));
       else request?.resolve(answer);
@@ -46,8 +50,21 @@ export class Prover {
     this.stopped = new Promise((resolve) => this.process.on("exit", () => resolve()));
   }
 
+  private timer: NodeJS.Timeout | undefined;
+  /** Stops a prover that hangs, because everybody waits behind it. */
+  private watchFirst() {
+    clearTimeout(this.timer);
+    if (this.waiting.length > 0) this.timer = setTimeout(() => this.process.kill(), STUCK);
+  }
+  /** How many are waiting for an answer. */
+  get queue() {
+    return this.waiting.length;
+  }
   private next<T>(): Promise<T> {
-    return new Promise((resolve, reject) => this.waiting.push({ resolve, reject }));
+    return new Promise((resolve, reject) => {
+      this.waiting.push({ resolve, reject });
+      if (this.waiting.length === 1) this.watchFirst();
+    });
   }
   private ask<T>(request: object): Promise<T> {
     const answer = this.next<T>();
