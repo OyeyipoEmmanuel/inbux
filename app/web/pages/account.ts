@@ -1,18 +1,34 @@
 import { get, link, post, practice } from "../api.ts";
 import { go, type Page } from "../app.ts";
 import { compose } from "../compose.ts";
-import { approve, fromHex } from "../passkey.ts";
-import { action, face, h, icons, sum } from "../ui.ts";
+import { journey, type View } from "../journey.ts";
+import { approve, fromHex, type ToApprove } from "../passkey.ts";
+import { action, face, h, icons, repeat, sum } from "../ui.ts";
 import { signInButton } from "./open.ts";
 
-interface Account {
+interface Payment {
+  id: string;
+  kind: string;
+  incoming: boolean;
+  status: string;
+  amount: string;
+  who: string;
+  time: number;
+  ready: boolean;
+  returned: boolean;
+  error: string | null;
+}
+/** The part that changes while the owner watches. */
+interface Live {
+  waiting: { number: string; to: string; amount: string }[];
+  activity: Payment[];
+}
+interface Account extends Live {
   address: string;
   recoveryCode: string;
   /** When another passkey takes over, in seconds. */
   replacedAt: number | null;
   balance: string;
-  waiting: { number: string; to: string; amount: string }[];
-  activity: { id: string; kind: string; incoming: boolean; status: string; amount: string; who: string; time: number; ready: boolean; returned: boolean }[];
 }
 const STATUS: Record<string, string> = { sending: "Sending", unconfirmed: "Checking", failed: "Did not go through" };
 
@@ -47,79 +63,227 @@ const named = (who: string) => {
   return domain ? [name!, h("wbr"), `@${domain}`] : [who.length > 40 ? `${who.slice(0, 6)}…${who.slice(-6)}` : who];
 };
 
-export const account: Page = async ({ config, redraw }) => {
-  const a = await get<Account>("/account").catch(() => undefined);
-  if (!a) {
+const HOUR = 3600;
+const expired = (r: Payment) => r.status === "waiting" && Date.now() / 1000 > r.time + HOUR;
+const moving = (r: Payment) => r.status === "sending" || r.status === "unconfirmed";
+const state = (r: Payment) =>
+  r.returned ? "You took it back" : expired(r) ? "Expired, not sent"
+  : r.status === "waiting" ? (r.ready ? "Needs your approval" : "Getting ready")
+  : r.status === "done" ? `${r.incoming ? "Received" : "Sent"} ${when(r.time)}` : STATUS[r.status] ?? when(r.time);
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Follows one payment from the email to Stellar. */
+function follower(from: string, close: () => void, changed: () => void) {
+  const { node, show } = journey("h2");
+  const steps = ["Email received", "Private proof made", "Approved with your passkey", "Money moved on Stellar"];
+  const quiet = (label: string, onclick: () => void) => h("button", { type: "button", class: "quiet", onclick }, label);
+
+  const approveNow = (r: Payment) => action("Approve with my passkey", "Waiting for you…", async () => {
+    // Fresh, because the approval's time limit starts at the server's clock.
+    const view = await get<ToApprove & { digest: string }>(`/requests/${r.id}`);
+    const approval = await approve(view, r.kind, fromHex(view.digest));
+    show({ state: "busy", title: `Sending ${r.amount}`, text: `To ${r.who}. Stellar is confirming it.`, steps, over: 3 });
+    await post(`/requests/${r.id}/approve`, approval).finally(changed);
+  }, "wide");
+
+  const view = (r: Payment | undefined, asked: { subject: string; write: () => void } | undefined, gift: boolean): View => {
+    if (!r) {
+      return {
+        state: "busy", title: "Waiting for your email", steps,
+        text: practice() ? "Press Send in the practice mailbox. This moves on by itself."
+          : `Press Send in Gmail, from ${from}, then come back here. This moves on by itself.`,
+        end: () => h("div", { class: "row" }, asked && quiet("Write it again", asked.write), quiet("Cancel", close)),
+      };
+    }
+    const end = (label: string) => () => h("div", { class: "row" }, h("button", { type: "button", onclick: close }, label), h("a", { class: "button quiet", href: link(`/pay/${r.id}`) }, "See the receipt"));
+    if (r.status === "done") {
+      return { state: "done", title: `${r.amount} sent`, text: gift ? `${r.who} has no account yet, so it is waiting for them.` : `${r.who} has it now.`, end: end("Send another") };
+    }
+    if (r.status === "failed") return { state: "bad", title: "This did not go through", text: `${r.error ?? "Please try again."} No money was moved.`, end: () => quiet("Try again", close) };
+    if (expired(r)) return { state: "bad", title: "This request has expired", text: "No money was moved.", end: () => quiet("Try again", close) };
+    if (moving(r)) return { state: "busy", title: `Sending ${r.amount}`, text: `To ${r.who}. Stellar is confirming it.`, steps, over: 3 };
+    if (!r.ready) return { state: "busy", title: "We got your email", text: `Getting ${r.amount} to ${r.who} ready. The private proof takes about 20 seconds.`, steps, over: 1 };
+    return {
+      state: "you", title: `Approve ${r.amount}`, text: [`To ${r.who}. Nothing moves until you approve.`, r.error && ` ${r.error}`].filter(Boolean).join(""), steps, over: 2,
+      end: () => h("div", { class: "stack tight" }, approveNow(r), h("div", {}, quiet("Not now", close))),
+    };
+  };
+  return { node, update: (...o: Parameters<typeof view>) => show(view(...o)) };
+}
+
+export const account: Page = async ({ config, page, redraw }) => {
+  const first = await get<Account>("/account").catch(() => undefined);
+  if (!first) {
     before = undefined;
     return h("section", { class: "card door" }, icons.logo(),
       h("h1", {}, "Sign in to Inbux"), h("p", { class: "soft" }, "Use the passkey you made on this device."), signInButton("Sign in", ""),
       h("p", { class: "door-end" }, h("a", { href: link("/open") }, "Open an account"), h("a", { href: link("/recover") }, "I lost my passkey")));
   }
+  let a = first;
 
+  // The form, which gives way to the progress of what it sent.
   const amount = h("input", { name: "amount", inputmode: "decimal", autocomplete: "off", placeholder: "0", "aria-label": "Dollars" });
   const to = h("input", { name: "to", autocomplete: "off", autocapitalize: "none", spellcheck: "false", placeholder: "name@gmail.com", "aria-label": "To" });
   const error = h("p", { class: "error", role: "alert" });
-  const write = (e: Event) => {
+  const people = h("div", { class: "chips", role: "group", "aria-label": "People you paid" });
+  const pick = (value: string) => h("button", { type: "button", class: "chip", onclick: () => { amount.value = value; error.textContent = ""; to.focus(); } }, `$${value}`);
+  const submit = (e: Event) => {
     e.preventDefault();
     const [n, who] = [amount.value.trim().replace(/^\$/, ""), to.value.trim()];
     const known = /^[^@\s]+@gmail\.com$/i.test(who) || /^(?:[GC][A-Z2-7]{55}|M[A-Z2-7]{68})$/i.test(who);
     error.textContent = !/^\d+(\.\d{1,7})?$/.test(n) || Number(n) === 0 ? "Enter an amount, like 20 or 20.50."
       : !known ? "Enter a Gmail address or a Stellar address." : "";
-    if (!error.textContent) compose(config.address, `Send $${n} to ${who}`, a.address);
+    if (error.textContent) return;
+    const subject = `Send $${n} to ${who}`;
+    const write = () => compose(config.address, subject, a.address);
+    following = { asked: { subject, write }, seen: new Set(a.activity.map((r) => r.id)) };
+    follow();
+    write();
   };
-  const cancelled = (now: number, r: Account["activity"][number]) => r.status === "waiting" && now > r.time + 3600;
-  const now = Date.now() / 1000;
-  const state = (r: Account["activity"][number]) =>
-    r.returned ? "You took it back" : cancelled(now, r) ? "Expired, not sent" : r.status === "waiting" ? "Needs your approval" : STATUS[r.status] ?? when(r.time);
-  // The last people this person paid, ready to be paid again.
-  const people = [...new Set(a.activity.filter((r) => !r.incoming && r.who.includes("@")).map((r) => r.who))].slice(0, 4);
-  const balance = h("h1", { class: "balance", "aria-label": `Balance ${a.balance}` }, money(a.balance));
-  // Longer numbers are written smaller, so they always fit.
-  balance.style.setProperty("--n", String(a.balance.length));
-  const pick = (value: string) => h("button", { type: "button", class: "chip", onclick: () => { amount.value = value; error.textContent = ""; to.focus(); } }, `$${value}`);
+  const form = h("form", { class: "card ask", onsubmit: submit },
+    h("h2", {}, "Send money"),
+    h("div", { class: "ask-amount" }, h("span", { "aria-hidden": "true" }, "$"), amount),
+    h("div", { class: "chips", role: "group", "aria-label": "Amounts" }, ["10", "20", "50", "100"].map(pick)),
+    h("div", { class: "ask-to" }, h("span", { "aria-hidden": "true" }, "To"), to), people, error,
+    h("button", { type: "submit", class: "wide" }, practice() ? "Put it in the mailbox" : "Write it in Gmail", icons.arrow()),
+    h("p", { class: "small soft" }, "Nothing moves until you approve it with your passkey. A Stellar address works too."));
+
+  let following: { id?: string; asked?: { subject: string; write: () => void }; seen: Set<string> } | undefined;
+  const closed = new Set<string>();
+  const close = () => {
+    if (following?.id) closed.add(following.id);
+    following = undefined;
+    amount.value = "";
+    to.value = "";
+    follow();
+  };
+  const progress = follower(a.address, close, () => look());
+  const panel = h("section", { class: "card", tabindex: "-1" }, progress.node);
+  const place = h("div", { class: "as-is" }, form);
+  /** Shows the payment being followed. True when it has just finished. */
+  let finished = "";
+  const follow = (): boolean => {
+    // An email sent a moment ago, also when this page was closed in between.
+    const recent = a.activity.find((r) => !r.incoming && !closed.has(r.id) && !following?.seen.has(r.id)
+      && (moving(r) || (r.status === "waiting" && Date.now() / 1000 < r.time + 600) || !!following));
+    if (!following && recent) following = { seen: new Set() };
+    if (following && !following.id && recent) following.id = recent.id;
+    if (!following) {
+      if (!form.isConnected) place.replaceChildren(form);
+      return false;
+    }
+    const r = a.activity.find((x) => x.id === following!.id);
+    if (!panel.isConnected) place.replaceChildren(panel);
+    progress.update(r, following.asked, !!r && a.waiting.some((g) => g.to === r.who));
+    const now = r?.status === "done" && finished !== r.id;
+    if (now) finished = r.id;
+    return now;
+  };
+
+  const balance = h("h1", { class: "balance" });
+  const alarm = h("div", { class: "as-is" });
+  const gifts = h("div", { class: "as-is" });
+  const list = h("ul", { class: "list" });
+  const none = h("p", { class: "soft none" }, "Your payments will show up here.");
+  let rows: Set<string> | undefined;
+
+  const drawLists = () => {
+    gifts.replaceChildren(...(a.waiting.length === 0 ? [] : [h("section", { class: "card" }, h("h2", {}, "Waiting to be claimed"), a.waiting.map((g) => h("div", { class: "gift" },
+      h("p", {}, h("b", {}, g.amount), h("span", {}, `for ${g.to}`)),
+      action("Take back", "Waiting for you…", async () => {
+        const number = new Uint8Array(8);
+        new DataView(number.buffer).setBigUint64(0, BigInt(g.number));
+        await post(`/gifts/${g.number}`, await approve(await get(`/gifts/${g.number}`), "take back", number));
+        await load();
+      }, "quiet"))))]));
+    none.hidden = a.activity.length > 0;
+    list.replaceChildren(...a.activity.map((r) => h("li", { class: `${r.returned || expired(r) || r.status === "failed" ? "off" : ""}${rows && !rows.has(r.id) ? " new" : ""}` },
+      h("a", { href: link(`/pay/${r.id}`) }, face(r.who),
+        h("span", { class: "who" }, h("b", {}, ...named(r.who)), h("span", { class: r.status === "waiting" && r.ready && !expired(r) ? "todo" : "" }, state(r))),
+        h("span", { class: `amount${r.incoming ? " in" : ""}` }, r.incoming ? `+${r.amount}` : r.amount)))));
+    rows = new Set(a.activity.map((r) => r.id));
+    // The last people this person paid, ready to be paid again.
+    const paid = [...new Set(a.activity.filter((r) => !r.incoming && r.who.includes("@")).map((r) => r.who))].slice(0, 4);
+    people.replaceChildren(...paid.map((who) =>
+      h("button", { type: "button", class: "chip who-chip", onclick: () => { to.value = who; error.textContent = ""; (amount.value ? to : amount).focus(); } }, face(who), h("span", { class: "name" }, who.split("@")[0]!))));
+  };
+  let shownBalance = "";
+  const drawMoney = () => {
+    if (shownBalance === a.balance) return;
+    shownBalance = a.balance;
+    balance.setAttribute("aria-label", `Balance ${a.balance}`);
+    // Longer numbers are written smaller, so they always fit.
+    balance.style.setProperty("--n", String(a.balance.length));
+    balance.replaceChildren(money(a.balance));
+  };
+  let warned: number | null = null;
+  const drawAlarm = () => {
+    if (warned === a.replacedAt) return;
+    warned = a.replacedAt;
+    alarm.replaceChildren(...(warned === null ? [] : [h("section", { class: "card stack alarm", role: "alert" },
+      h("h2", {}, "Someone asked to replace your passkey"),
+      h("p", {}, `A new passkey takes over on ${new Date(warned * 1000).toLocaleString()}. If this was not you, cancel it now and change your Gmail password.`),
+      action("Cancel it", "Waiting for you…", async () => {
+        const view = await get("/recovery");
+        await post("/recovery", await approve(view, "cancel recovery", fromHex(view.passkey)));
+        await load();
+      }, "danger"))]));
+  };
+
+  const live = ({ waiting, activity }: Live) => JSON.stringify([waiting, activity]);
+  let seen = "";
+  let loaded = 0;
+  /** Everything, with the balance as Stellar has it. */
+  const load = async () => {
+    a = await get<Account>("/account");
+    [seen, loaded] = [live(a), Date.now()];
+    drawMoney();
+    drawAlarm();
+    drawLists();
+    follow();
+  };
+  /** Only what changes often. The rest follows when something did. */
+  const look = async () => {
+    const news = await get<Live>("/activity");
+    if (live(news) === seen) {
+      if (Date.now() - loaded > 30_000) await load();
+      return;
+    }
+    seen = live(news);
+    a = { ...a, ...news };
+    // Let the check finish drawing before the balance moves.
+    if (follow()) await pause(1100);
+    drawLists();
+    await load();
+  };
+  [seen, loaded] = [live(a), Date.now()];
+  drawMoney();
+  drawAlarm();
+  drawLists();
+  follow();
+  setTimeout(() => repeat(page, async () => {
+    try {
+      await look();
+    } catch (e) {
+      if ((e as Error).message !== "Please sign in.") throw e;
+      redraw();
+      return null;
+    }
+    return following && finished !== following.id ? 1200 : 3000;
+  }), 1200);
 
   return h("div", { class: "account" },
     h("div", { class: "me" }, face(a.address), h("p", {}, ...named(a.address)),
       h("button", { type: "button", class: "quiet", onclick: async () => { await post("/session/end"); go(link("/")); } }, "Sign out")),
-    a.replacedAt !== null && h("section", { class: "card stack alarm", role: "alert" },
-      h("h2", {}, "Someone asked to replace your passkey"),
-      h("p", {}, `A new passkey takes over on ${new Date(a.replacedAt * 1000).toLocaleString()}. If this was not you, cancel it now and change your Gmail password.`),
-      action("Cancel it", "Waiting for you…", async () => {
-        const view = await get("/recovery");
-        await post("/recovery", await approve(view, "cancel recovery", fromHex(view.passkey)));
-        redraw();
-      }, "danger")),
+    alarm,
     h("div", { class: "account-main" },
       h("section", { class: "wallet" },
         h("p", { class: "wallet-top" }, h("span", {}, "Available balance"), h("span", { class: "wallet-lock" }, icons.lock(), "Only your passkey can move it")),
         balance,
-        action("Add $50", "Adding…", async () => { await post("/account/add"); redraw(); }, "white")),
-      h("form", { class: "card ask", onsubmit: write },
-        h("h2", {}, "Send money"),
-        h("div", { class: "ask-amount" }, h("span", { "aria-hidden": "true" }, "$"), amount),
-        h("div", { class: "chips", role: "group", "aria-label": "Amounts" }, ["10", "20", "50", "100"].map(pick)),
-        h("div", { class: "ask-to" }, h("span", { "aria-hidden": "true" }, "To"), to),
-        people.length > 0 && h("div", { class: "chips", role: "group", "aria-label": "People you paid" }, people.map((who) =>
-          h("button", { type: "button", class: "chip who-chip", onclick: () => { to.value = who; error.textContent = ""; (amount.value ? to : amount).focus(); } }, face(who), h("span", { class: "name" }, who.split("@")[0]!)))),
-        error,
-        h("button", { type: "submit", class: "wide" }, practice() ? "Put it in the mailbox" : "Write it in Gmail", icons.arrow()),
-        h("p", { class: "small soft" }, "Nothing moves until you approve it with your passkey. A Stellar address works too."))),
-    h("div", { class: "account-side" },
-      a.waiting.length > 0 && h("section", { class: "card" }, h("h2", {}, "Waiting to be claimed"), a.waiting.map((g) => h("div", { class: "gift" },
-        h("p", {}, h("b", {}, g.amount), h("span", {}, `for ${g.to}`)),
-        action("Take back", "Waiting for you…", async () => {
-          const number = new Uint8Array(8);
-          new DataView(number.buffer).setBigUint64(0, BigInt(g.number));
-          await post(`/gifts/${g.number}`, await approve(await get(`/gifts/${g.number}`), "take back", number));
-          redraw();
-        }, "quiet")))),
-      h("section", { class: "card" }, h("h2", {}, "Activity"),
-        a.activity.length === 0 && h("p", { class: "soft none" }, "Your payments will show up here."),
-        h("ul", { class: "list" }, a.activity.map((r) => h("li", { class: r.returned || cancelled(now, r) || r.status === "failed" ? "off" : "" }, h("a", { href: link(`/pay/${r.id}`) },
-          face(r.who),
-          h("span", { class: "who" }, h("b", {}, ...named(r.who)),
-            h("span", { class: r.status === "waiting" && !cancelled(now, r) ? "todo" : "" }, r.status === "done" && !r.returned ? `${r.incoming ? "Received" : "Sent"} ${state(r)}` : state(r))),
-          h("span", { class: `amount${r.incoming ? " in" : ""}` }, r.incoming ? `+${r.amount}` : r.amount)))))),
+        action("Add $50", "Adding…", async () => { await post("/account/add"); await load(); }, "white")),
+      place),
+    h("div", { class: "account-side" }, gifts,
+      h("section", { class: "card" }, h("h2", {}, "Activity"), none, list),
       h("details", { class: "card code" }, h("summary", {}, "Recovery code", h("i", { "aria-hidden": "true" })),
         h("p", { class: "small soft" }, "Keep it somewhere safe. It is the secret behind your private proofs, for using your money without this website."),
         h("p", { class: "mono" }, a.recoveryCode))));

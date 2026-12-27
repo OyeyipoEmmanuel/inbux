@@ -136,6 +136,51 @@ input::placeholder { color: #6d7480; opacity: 1; }
 .checks time { font-size: 0.88rem; color: var(--soft); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: no-preference) { .now > svg { animation: turn 900ms linear infinite; } }
 
+/* Something is happening: a ring that becomes a check */
+.mark { flex: none; width: 76px; height: 76px; overflow: visible; }
+.mark .track { stroke: #e6ebff; }
+.mark .arc { stroke: var(--blue); stroke-dasharray: 0.26 0.74; transform-origin: center; }
+.mark path { stroke: #fff; stroke-width: 5; visibility: hidden; }
+.mark .ridges path { stroke: var(--blue); stroke-width: 1.7; }
+.mark[data-state="you"] .ridges path { visibility: visible; }
+.mark[data-state="you"] .arc { stroke-dasharray: 1 0; }
+.mark[data-state="done"] .track { stroke: var(--green); fill: var(--green); }
+.mark[data-state="bad"] .track { stroke: var(--red); fill: var(--red); }
+.mark:is([data-state="done"], [data-state="bad"]) .arc { visibility: hidden; }
+.mark[data-state="done"] .tick, .mark[data-state="bad"] .cross { visibility: visible; }
+.mark .tick { stroke-dasharray: 1 2; }
+.spin { flex: none; display: inline-block; width: 1em; height: 1em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -0.12em; }
+.journey { display: grid; gap: 20px; justify-items: center; padding: 14px 0 4px; text-align: center; }
+.journey { grid-template-columns: minmax(0, 1fr); }
+.journey > .stack { gap: 8px; width: 100%; max-width: 42ch; overflow-wrap: anywhere; }
+.journey h2 { font-size: 1.65rem; letter-spacing: -0.035em; overflow-wrap: anywhere; }
+.journey .checks { width: 100%; margin: 0; padding-top: 8px; border-top: 1px solid var(--line); text-align: left; }
+.journey .checks li { grid-template-columns: 28px 1fr; align-items: center; padding: 10px 0; }
+.journey .checks li:not(:last-child)::after { top: 40px; bottom: -8px; }
+.journey .checks:empty, .journey-end:empty { display: none; }
+.journey-end { width: 100%; }
+.journey-end .row { justify-content: center; }
+.status-top { display: flex; align-items: center; gap: 16px; }
+.status-top .mark { width: 52px; height: 52px; }
+.list .new { animation: appear 500ms ease both; }
+@media (prefers-reduced-motion: no-preference) {
+  .mark[data-state="busy"] .arc { animation: turn 1s linear infinite; }
+  .spin { animation: turn 800ms linear infinite; }
+  .mark[data-state="you"] .ridges path { animation: draw 900ms ease backwards; }
+  .mark[data-state="done"] { animation: pop 460ms var(--ease-out); }
+  .mark[data-state="done"] .track { animation: fill 380ms ease; }
+  .mark[data-state="done"] .tick { animation: draw 420ms 200ms var(--ease-out) backwards; }
+  .mark[data-state="bad"] .track { animation: fill 300ms ease; }
+  .journey .checks .done svg { animation: press 280ms var(--ease-out); }
+  .list .new { animation: rise 420ms var(--ease-out) both; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mark[data-state="busy"] .arc, .spin { animation: breathe 1.2s ease infinite alternate; }
+}
+@keyframes pop { 0% { scale: 0.86; } 55% { scale: 1.07; } }
+@keyframes fill { from { fill: #fff; } }
+@keyframes breathe { to { opacity: 0.35; } }
+
 /* Opening and recovering an account */
 .sheet-page, .door { max-width: 520px; margin-inline: auto; padding: 32px; }
 .with-mailbox .sheet-page { margin-inline: 0; max-width: none; }
@@ -145,7 +190,6 @@ input::placeholder { color: #6d7480; opacity: 1; }
 .progress svg { width: 13px; stroke-width: 3; }
 .progress .done, .progress .now { border-color: var(--ink); color: var(--ink); }
 .progress .done i, .progress .now i { background: var(--ink); color: #fff; }
-.live-status { padding: 13px 16px; border-radius: 12px; background: var(--mist); color: var(--soft); font-size: 0.93rem; }
 .door { display: grid; gap: 14px; justify-items: center; margin-block: 4vh; padding: 44px 32px 30px; text-align: center; }
 .door > svg { width: 60px; height: 60px; }
 .door > .stack { width: 100%; margin-top: 12px; }
@@ -154,6 +198,7 @@ input::placeholder { color: #6d7480; opacity: 1; }
 .door-end a { padding: 8px 0; color: var(--ink); font-size: 0.94rem; font-weight: 550; }
 
 /* Account */
+.as-is { display: contents; }
 main > div { container-type: inline-size; }
 .landing main > div { container-type: normal; }
 .account { display: grid; gap: 18px; }

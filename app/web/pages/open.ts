@@ -2,6 +2,7 @@ import { box, get, link, post, practice } from "../api.ts";
 import type { Page } from "../app.ts";
 import { go } from "../app.ts";
 import { compose } from "../compose.ts";
+import { journey } from "../journey.ts";
 import { create, signIn } from "../passkey.ts";
 import { action, h, icons, lines, repeat } from "../ui.ts";
 
@@ -13,9 +14,9 @@ export function signInButton(label = "Sign in", style = "quiet") {
   }, style);
 }
 
-interface Started { subject: string; address: string }
+interface Started { subject: string; address: string; sent?: boolean }
 type Kind = "open" | "recover";
-interface Progress { open: boolean; recovering: boolean; readyAt: number | null; active: boolean }
+interface Progress { open: boolean; recovering: boolean; readyAt: number | null; active: boolean; email: { status: string; error: string | null } | null }
 
 export const wait = (seconds: number) => (seconds >= 86400 ? `${Math.round(seconds / 86400)} days` : `${Math.round(seconds / 60)} minutes`);
 
@@ -61,25 +62,48 @@ const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
       !practice() && h("label", {}, "Your Gmail address", input), start, h("p", { class: "small soft" }, note));
   }
 
-  const { subject, address } = JSON.parse(saved) as Started;
+  const started = JSON.parse(saved) as Started;
+  const { subject, address } = started;
   const forget = () => sessionStorage.removeItem(key);
-  const title = h("h1", {}, "Now send one email");
+  const again = (label = "Start again") => h("button", { type: "button", class: "quiet", onclick: () => { forget(); redraw(); } }, label);
+  const write = () => {
+    compose(config.address, subject, address);
+    // In practice mode the email is sent from this very page, so the instructions stay.
+    if (practice()) return;
+    sessionStorage.setItem(key, JSON.stringify(Object.assign(started, { sent: true })));
+    follow(null);
+  };
   const top = h("div", {}, progress(1));
-  const status = h("p", { role: "status", class: "live-status" }, "Waiting for your email. This usually takes less than a minute after you send it.");
-  const next = h("div", {});
-  const body = h("div", { class: "stack" },
+  const root = h("div", { class: "card sheet-page stack" }, top,
+    h("h1", {}, "Now send one email"),
     h("p", { class: "soft" }, "It proves the address is yours. Please send it exactly as it is: the code belongs to your new passkey."),
     lines([["To", config.address], ["Subject", h("span", { class: "mono" }, subject)]]),
-    h("div", { class: "row" },
-      h("button", { type: "button", onclick: () => compose(config.address, subject, address) }, practice() ? "Put it in the mailbox" : "Write it in Gmail"),
-      h("button", { type: "button", class: "quiet", onclick: () => { forget(); redraw(); } }, "Start again")));
-  const finish = (heading: string, text: string) => {
+    h("div", { class: "row" }, h("button", { type: "button", onclick: write }, practice() ? "Put it in the mailbox" : "Write it in Gmail"), again()));
+
+  const { node, show } = journey("h1");
+  const track = (view: Parameters<typeof show>[0]) => {
+    if (!node.isConnected) root.replaceChildren(top, node);
+    show(view);
+  };
+  const last = kind === "open" ? "Account opened on Stellar" : "Request recorded on Stellar";
+  const stages = ["Email received", "Private proof made", last];
+  const follow = (email: Progress["email"]) => {
+    if (email?.status === "failed") track({ state: "bad", title: "That did not work", text: email.error ?? "Please try again.", end: () => again() });
+    else if (email?.status === "sending") {
+      track({ state: "busy", title: kind === "open" ? "Opening your account" : "Recording your request", text: "Stellar is confirming it. A few more seconds.", steps: stages, over: 2 });
+    } else if (email) {
+      track({ state: "busy", title: "We got your email", text: "Now we are making a private proof, so your address never appears on Stellar. This takes about 20 seconds.", steps: stages, over: 1 });
+    } else if (started.sent) {
+      track({
+        state: "busy", title: "Waiting for your email", text: "Press Send in Gmail, then come back here. This page moves on by itself.", steps: stages,
+        end: () => h("div", { class: "row" }, h("button", { type: "button", class: "quiet", onclick: write }, "Write it again"), again()),
+      });
+    }
+  };
+  const finish = (title: string, text: string) => {
     forget();
     top.replaceChildren(progress(3));
-    title.textContent = heading;
-    body.replaceChildren(h("p", {}, text));
-    status.remove();
-    next.replaceChildren(signInButton("See my account", ""));
+    track({ state: "done", title, text, end: () => signInButton("See my account", "wide") });
   };
 
   repeat(page, async () => {
@@ -95,19 +119,19 @@ const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
       }
       if (!p.readyAt) {
         forget();
-        title.textContent = "This was cancelled";
-        body.replaceChildren(h("p", {}, "The current passkey stopped it. Nothing has changed."));
-        status.remove();
+        track({ state: "bad", title: "This was cancelled", text: "The current passkey stopped it. Nothing has changed." });
         return null;
       }
-      title.textContent = "Your new passkey is waiting";
-      body.replaceChildren(h("p", {}, `It takes over on ${new Date(p.readyAt * 1000).toLocaleString()}. You can close this page: we will email you.`));
-      status.textContent = "Until then, the old passkey can cancel this.";
+      track({
+        state: "busy", title: "Your new passkey is waiting",
+        text: `It takes over on ${new Date(p.readyAt * 1000).toLocaleString()}. Until then, the old passkey can cancel this. You can close this page: we will email you.`,
+      });
       return 3000;
     }
-    return 1500;
+    follow(p.email);
+    return 1200;
   });
-  return h("div", { class: "card sheet-page stack" }, top, title, body, status, next);
+  return root;
 };
 export const open = steps("open");
 export const recover = steps("recover");

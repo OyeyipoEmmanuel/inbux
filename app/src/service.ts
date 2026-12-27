@@ -339,20 +339,28 @@ export class Service {
     };
   }
 
+  /** What changes while the owner watches. Reads only our own records, so it is quick. */
+  activity(address: string) {
+    const { store } = this.o;
+    return {
+      waiting: store.giftsFrom(address).map((g) => ({ number: g.number, to: g.recipient, amount: dollars(BigInt(g.units)) })),
+      activity: store.activity(address).map((r) => ({
+        id: r.id, kind: r.kind, incoming: r.recipient === address, status: r.status, amount: dollars(BigInt(r.units!)),
+        who: r.recipient === address ? r.sender : r.recipient, time: r.time, ready: r.proof !== null, error: r.error,
+        returned: r.gift !== null && store.gift(r.gift)?.status === "returned",
+      })),
+    };
+  }
+
   /** What the owner sees after signing in. */
   async account(address: string) {
-    const { inbux, prover, store, pepper } = this.o;
+    const { inbux, prover, pepper } = this.o;
     const { id, code } = await prover.identify(address, pepper);
     const account = await inbux.read("account", { id: Buffer.from(id, "hex") });
     const recovery = await inbux.read("recovery", { id: Buffer.from(id, "hex") });
     return {
       address, replacedAt: recovery ? Number(recovery.ready_at) : null, recoveryCode: code, balance: dollars(account?.balance ?? 0n),
-      waiting: store.giftsFrom(address).map((g) => ({ number: g.number, to: g.recipient, amount: dollars(BigInt(g.units)) })),
-      activity: store.activity(address).map((r) => ({
-        id: r.id, kind: r.kind, incoming: r.recipient === address, status: r.status, amount: dollars(BigInt(r.units!)),
-        who: r.recipient === address ? r.sender : r.recipient, time: r.time, ready: r.proof !== null,
-        returned: r.gift !== null && store.gift(r.gift)?.status === "returned",
-      })),
+      ...this.activity(address),
     };
   }
 

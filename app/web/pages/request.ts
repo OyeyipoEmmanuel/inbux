@@ -1,6 +1,7 @@
 /** One payment, from the email to Stellar: approve it, watch it happen, then try to cheat. */
 import { get, link, post, practice } from "../api.ts";
 import type { Page } from "../app.ts";
+import { mark, type State } from "../journey.ts";
 import { approve, fromHex, type ToApprove } from "../passkey.ts";
 import { action, explorer, h, icons, receipt, repeat } from "../ui.ts";
 
@@ -41,6 +42,8 @@ function checks(r: Request) {
 
 export const request: Page = ({ page, id }) => {
   const root = h("div", { class: "stack narrow" }, h("p", { role: "status" }, "Loading…"));
+  /** Stays the same ring from sending to sent, so it can become the check. */
+  const top = mark("busy");
   let shown = "";
   let before: string | undefined;
   let r: Request;
@@ -53,6 +56,7 @@ export const request: Page = ({ page, id }) => {
         ...(c.refused && { forged: c.changed.amount ? "amount" as const : c.changed.to ? "to" as const : "again" as const }),
       };
       root.querySelector(".pay")!.replaceWith(receipt(changed));
+      top.remove();
       root.querySelector("h1")!.textContent = c.refused ? "Stellar refused the cheat" : "Stellar accepted it";
       result.replaceChildren(
         h("p", {}, h("b", { class: "error" }, c.refused ? "Refused. " : "Accepted. "), c.reason),
@@ -69,8 +73,12 @@ export const request: Page = ({ page, id }) => {
       : expired ? "This request has expired"
       : r.status === "waiting" ? `Send ${r.amount}?`
       : "Sending…";
+    const preparing = r.status === "waiting" && !expired && !r.ready;
+    const sign: State | false = r.status === "done" ? "done" : r.status === "failed" || expired ? "bad" : preparing || r.status !== "waiting" ? "busy" : false;
+    if (sign) top.setAttribute("data-state", sign);
     root.replaceChildren(...[
-      h("h1", { "aria-live": "polite" }, title),
+      h("div", { class: "status-top" }, sign && top, h("h1", { "aria-live": "polite" }, title)),
+      preparing && h("p", { class: "soft" }, "Getting it ready to approve. We are making the private proof, which takes about 20 seconds."),
       receipt({ from: r.from, to: r.to, amount: r.amount, settled: r.status === "done" ? r.times.settled : undefined, fresh }),
       r.error && r.status !== "done" && h("p", { class: "error" }, r.error),
       expired && h("p", {}, "No money was moved. Send a new email to try again."),

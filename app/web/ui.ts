@@ -100,7 +100,7 @@ export function action(label: string, busy: string, work: () => Promise<unknown>
   const error = h("p", { class: "error", role: "alert" });
   const button = h("button", { type: "button", class: style, onclick: async () => {
     button.disabled = true;
-    button.textContent = busy;
+    button.replaceChildren(h("span", { class: "spin", "aria-hidden": "true" }), busy);
     error.textContent = "";
     try {
       await work();
@@ -113,10 +113,11 @@ export function action(label: string, busy: string, work: () => Promise<unknown>
   return h("div", { class: "stack tight" }, h("div", {}, button), error);
 }
 
-/** Runs `look` again and again until the page changes or it returns null. */
+/** Runs `look` again and again until the page changes or it returns null. Rests while the tab is hidden. */
 export function repeat(page: AbortSignal, look: () => Promise<number | null>) {
-  const next = async () => {
+  const next = async (): Promise<void> => {
     if (page.aborted) return;
+    if (document.hidden) return document.addEventListener("visibilitychange", next, { once: true });
     const wait = await look().catch(() => 3000);
     if (wait !== null) setTimeout(next, wait);
   };

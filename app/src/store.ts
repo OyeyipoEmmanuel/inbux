@@ -110,6 +110,11 @@ export class Store {
     const sql = "SELECT 1 FROM requests WHERE kind = ? AND status = 'done' AND lower(subject) = ?";
     return !!this.db.prepare(sql).get(kind, `${kind} account ${code}`);
   }
+  /** How the newest email that names this passkey is doing. */
+  emailFor(code: string) {
+    const sql = "SELECT status, error FROM requests WHERE lower(subject) IN (?, ?) ORDER BY rowid DESC LIMIT 1";
+    return this.db.prepare(sql).get(`open account ${code}`, `recover account ${code}`) as Pick<Request, "status" | "error"> | undefined;
+  }
   /** Makes this the only passkey of an address, after a recovery. */
   replacePasskeys(code: string, address: string) {
     this.db.prepare("UPDATE passkeys SET address = NULL WHERE address = ?").run(address);

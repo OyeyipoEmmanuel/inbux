@@ -55,8 +55,16 @@ export class Prover {
     return answer;
   }
 
-  identify(address: string, pepper: string) {
-    return this.ask<Identity>({ do: "identify", address, pepper });
+  private known = new Map<string, Identity>();
+  /** Remembered, because a new question waits until the proof before it is made. */
+  async identify(address: string, pepper: string) {
+    const key = `${pepper} ${address}`;
+    const before = this.known.get(key);
+    if (before) return before;
+    const identity = await this.ask<Identity>({ do: "identify", address, pepper });
+    if (this.known.size >= 5000) this.known.clear();
+    this.known.set(key, identity);
+    return identity;
   }
   /** The account id, from the owner's recovery code. */
   account(address: string, code: string) {

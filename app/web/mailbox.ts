@@ -37,7 +37,7 @@ export function mailbox(address: string) {
     e.preventDefault();
     if (!subject!.value.trim()) return;
     button.disabled = true;
-    status.textContent = "Sent. Checking the signature and making the private proof…";
+    status.replaceChildren(h("span", { class: "spin", "aria-hidden": "true" }), " Sent. Inbux is reading it…");
     try {
       const { outcome } = await post<{ outcome: string }>(`/box/${box()}`, { subject: subject!.value.trim() });
       status.textContent = outcome.startsWith("ignored") ? outcome : "";

@@ -43,7 +43,11 @@ export async function watch(settings: MailSettings, receive: (raw: Buffer) => Pr
       await client.mailboxOpen("INBOX");
       console.log("mailbox connected");
       let arrived = true;
-      client.on("exists", () => (arrived = true));
+      let wake = () => {};
+      client.on("exists", () => {
+        arrived = true;
+        wake();
+      });
       while (client.usable) {
         while (arrived) {
           arrived = false;
@@ -55,8 +59,9 @@ export async function watch(settings: MailSettings, receive: (raw: Buffer) => Pr
           }
         }
         wait = 1;
-        // Returns when something happens in the mailbox. Checks again after a minute anyway.
-        await Promise.race([client.idle(), new Promise((r) => setTimeout(r, 60_000))]);
+        // Idling makes the mailbox tell us about new mail, but does not itself return then.
+        // Looks again after a while anyway.
+        await Promise.race([client.idle(), new Promise<void>((r) => (wake = r)), new Promise((r) => setTimeout(r, 20_000))]);
         arrived = true;
       }
     } catch (e) {

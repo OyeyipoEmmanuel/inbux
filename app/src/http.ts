@@ -98,7 +98,7 @@ function api(world: World, origin: string, cookie: string) {
       case "GET passkeys/:id":
         return {
           open: store.handled("open", id!), recovering: store.handled("recover", id!),
-          readyAt: store.recoveryBy(id!)?.ready_at ?? null, active: !!store.passkey(id!)?.address,
+          email: store.emailFor(id!) ?? null, readyAt: store.recoveryBy(id!)?.ready_at ?? null, active: !!store.passkey(id!)?.address,
         };
 
       case "POST challenge":
@@ -121,6 +121,8 @@ function api(world: World, origin: string, cookie: string) {
 
       case "GET account":
         return service.account(me());
+      case "GET activity":
+        return service.activity(me());
       case "POST account/:id":
         if (id !== "add") return;
         allow(limits.dollars, me());
