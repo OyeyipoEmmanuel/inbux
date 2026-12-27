@@ -16,7 +16,7 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const problems: string[] = [];
 page.on("console", (m) => m.type() === "error" && !m.text().includes("status of 400") && problems.push(m.text()));
 page.on("pageerror", (e) => problems.push(String(e)));
-page.setDefaultTimeout(30_000);
+page.setDefaultTimeout(75_000);
 
 const devtools = await page.context().newCDPSession(page);
 await devtools.send("WebAuthn.enable");

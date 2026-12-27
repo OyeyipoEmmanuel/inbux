@@ -65,7 +65,7 @@ const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
   const forget = () => sessionStorage.removeItem(key);
   const title = h("h1", {}, "Now send one email");
   const top = h("div", {}, progress(1));
-  const status = h("p", { role: "status", class: "live-status" }, "Waiting for your email. This takes about 20 seconds after you send it.");
+  const status = h("p", { role: "status", class: "live-status" }, "Waiting for your email. This usually takes less than a minute after you send it.");
   const next = h("div", {});
   const body = h("div", { class: "stack" },
     h("p", { class: "soft" }, "It proves the address is yours. Please send it exactly as it is: the code belongs to your new passkey."),
