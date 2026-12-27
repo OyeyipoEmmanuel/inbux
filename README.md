@@ -98,7 +98,7 @@ sequenceDiagram
 
 **Lost your phone?** Make a new passkey and send one email. It takes over after 7 days, and the old passkey can cancel it until then.
 
-**If we disappear.** [`npm run rescue`](app/scripts/rescue.ts) moves your money to any Stellar wallet with your Gmail and your recovery code, and none of our servers. It needs the proving keys the contract was made with. Your own copy has them in `keys/`; set `INBUX_DEPLOYMENT=deployments/localhost/gmail.json` to use it there.
+**If we disappear.** [`npm run rescue`](app/scripts/rescue.ts) moves your money to any Stellar wallet with your Gmail and your recovery code, and none of our servers. For an account on the live site, take a fresh copy of this repository, put the four files from [the keys release](https://github.com/OyeyipoEmmanuel/inbux/releases/tag/key) in `keys/`, and run `npm start` once to build everything. For an account on your own copy, use the keys it already has and set `INBUX_DEPLOYMENT=deployments/localhost/gmail.json`.
 
 ### Why Stellar
 
@@ -131,7 +131,6 @@ You can build it yourself with `stellar contract build` (Stellar CLI 30.0.1, Rus
 - **The proving keys were made by one person.** Whoever makes them could keep a secret that forges proofs. With it they could claim money that waits for someone without an account, or start a recovery, which the owner can cancel. They could not spend from an open account, because that needs its passkey. Real money needs a ceremony with many people.
 - **Our server knows who is who.** It reads the emails sent to it, and holds the secret that turns addresses into ids. If that leaked, privacy would be lost, but not money.
 - **Amounts are public**, and so are payments between the same two ids.
-- **The live site's proving keys (378 MB) are not published yet**, so today the rescue tool works on your own copy, but not for accounts on the live site.
 - **You trust our website to show what you approve**, as with any web wallet.
 - **Someone who controls your Gmail can start a recovery.** You have 7 days to cancel it with your passkey, and we email you a warning.
 
