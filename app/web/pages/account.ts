@@ -40,11 +40,18 @@ interface Asked {
 }
 const STATUS: Record<string, string> = { sending: "Sending", unconfirmed: "Checking", failed: "Did not go through" };
 
+const dollarsIn = (balance: string) => Number(balance.replace(/[$,]/g, ""));
+/** Gmail ignores dots and anything after a plus. */
+const mailbox = (who: string) => {
+  const [name, domain] = who.toLowerCase().split("@");
+  return domain ? `${name!.split("+")[0]!.replaceAll(".", "")}@${domain}` : who;
+};
+
 let before: number | undefined;
 /** The balance. It counts up or down only when the money changed while the person was here. */
 function money(balance: string) {
   const el = h("span", { "aria-hidden": "true" }, sum(balance));
-  const [from, to] = [before, Number(balance.replace(/[$,]/g, ""))];
+  const [from, to] = [before, dollarsIn(balance)];
   before = to;
   if (from === undefined || from === to || !Number.isFinite(to) || matchMedia("(prefers-reduced-motion: reduce)").matches) return el;
   const start = performance.now();
@@ -150,7 +157,9 @@ export const account: Page = async ({ config, page, redraw }) => {
     const [n, who] = [amount.value.trim().replace(/^\$/, ""), to.value.trim()];
     const known = /^[^@\s]+@gmail\.com$/i.test(who) || /^(?:[GC][A-Z2-7]{55}|M[A-Z2-7]{68})$/i.test(who);
     error.textContent = !/^\d+(\.\d{1,7})?$/.test(n) || Number(n) === 0 ? "Enter an amount, like 20 or 20.50."
-      : !known ? "Enter a Gmail address or a Stellar address." : "";
+      : Number(n) > dollarsIn(a.balance) ? `You have ${a.balance}. ${dollarsIn(a.balance) ? "Enter that much or less." : "Add money first."}`
+      : !known ? "Enter a Gmail address or a Stellar address."
+      : mailbox(who) === mailbox(a.address) ? "That is your own address." : "";
     if (error.textContent) return;
     const subject = `Send $${n} to ${who}`;
     const write = () => {
@@ -160,7 +169,7 @@ export const account: Page = async ({ config, page, redraw }) => {
     };
     write();
   };
-  const form = h("form", { class: "card ask", onsubmit: submit },
+  const form = h("form", { class: "card ask", onsubmit: submit, oninput: () => { error.textContent = ""; } },
     h("h2", {}, "Send money"),
     h("div", { class: "ask-amount" }, h("span", { "aria-hidden": "true" }, "$"), amount),
     h("div", { class: "chips", role: "group", "aria-label": "Amounts" }, ["10", "20", "50", "100"].map(pick)),
