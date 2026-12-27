@@ -5,7 +5,7 @@ import { account } from "./pages/account.ts";
 import { home } from "./pages/home.ts";
 import { open, recover } from "./pages/open.ts";
 import { request } from "./pages/request.ts";
-import { h, icons } from "./ui.ts";
+import { h, icons, titled } from "./ui.ts";
 
 export interface Config {
   address: string;
@@ -75,6 +75,7 @@ async function draw(): Promise<void> {
 async function show() {
   leave.abort();
   leave = new AbortController();
+  titled();
   const page = leave.signal;
   const config = await get<Config>("/config");
   if (page.aborted) return;

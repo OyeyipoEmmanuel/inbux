@@ -2,7 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { dollars, parse } from "./command.ts";
 import { emailArgument, Refused, Unconfirmed, type Approval, type Inbux, type Result } from "./contract.ts";
-import { BadMail, readMail, type KeyLookup, type SignedMail } from "./dkim.ts";
+import { BadMail, mailboxOf, readMail, type KeyLookup, type SignedMail } from "./dkim.ts";
 import { letter, type Letter } from "./letters.ts";
 import type { Identity, Prover, Proven } from "./prover.ts";
 import type { Gift, Request, Store } from "./store.ts";
@@ -81,6 +81,15 @@ export class Service {
 
   /** Handles one email exactly as it arrived. Says what became of it. */
   async receive(raw: Buffer): Promise<string> {
+    const request = await this.accept(raw);
+    return typeof request === "string" ? request : this.handle(request);
+  }
+
+  /**
+   * Checks and remembers an email. Quick, so its owner sees at once that it arrived,
+   * however many proofs are being made. Or says why it is ignored.
+   */
+  async accept(raw: Buffer): Promise<Request | string> {
     const head = raw.subarray(0, 64 * 1024).toString("latin1").split(/\r?\n\r?\n/, 1)[0]!;
     if (/^auto-submitted:(?!\s*no\b)/im.test(head)) return "ignored: automatic email";
     let mail: SignedMail;
@@ -92,14 +101,10 @@ export class Service {
       throw e;
     }
     if (mail.time < now() - 24 * HOUR) return "ignored: old email";
-    const { prover, store, pepper } = this.o;
-    let sender: Identity;
-    try {
-      sender = await prover.identify(mail.from, pepper);
-    } catch {
-      return "ignored: not a Gmail address";
-    }
-    const many = store.countSince(sender.address, now() - HOUR) >= EMAILS_PER_HOUR || store.countSince(sender.address, now() - 24 * HOUR) >= EMAILS_PER_DAY;
+    const { store } = this.o;
+    const sender = mailboxOf(mail.from);
+    if (!sender) return "ignored: not a Gmail address";
+    const many = store.countSince(sender, now() - HOUR) >= EMAILS_PER_HOUR || store.countSince(sender, now() - 24 * HOUR) >= EMAILS_PER_DAY;
     if (many) return "ignored: too many emails, please wait an hour";
 
     const command = parse(mail.subject);
@@ -108,7 +113,7 @@ export class Service {
       kind: command?.kind ?? "unknown",
       status: "waiting",
       digest: hex(mail.digest),
-      sender: sender.address,
+      sender,
       recipient: command && "to" in command ? command.to : null,
       amount: command && "amount" in command ? command.amount : null,
       units: command && "units" in command ? String(command.units) : null,
@@ -121,8 +126,16 @@ export class Service {
       times: JSON.stringify({ signed: mail.time * 1000, checked: Date.now() }),
       proof: null, tx: null, error: null, gift: null, approval: null, resources: null,
     };
-    if (!store.add(request)) return "ignored: seen before";
-    return this.handle(request, sender);
+    return store.add(request) ? request : "ignored: seen before";
+  }
+
+  private expected = 0;
+  /** Somebody is looking at a page that waits for their email. */
+  expect() {
+    this.expected = Date.now() + 3 * 60_000;
+  }
+  get expecting() {
+    return Date.now() < this.expected;
   }
 
   /** Whether a new email would be read soon. */
@@ -130,10 +143,11 @@ export class Service {
     return this.o.prover.queue >= LONGEST_LINE;
   }
 
-  private async handle(request: Request, sender: Identity): Promise<string> {
-    const { store } = this.o;
+  /** Does what an accepted email asks for. */
+  async handle(request: Request): Promise<string> {
+    const { prover, store, pepper } = this.o;
     try {
-      await this.start(request, sender);
+      await this.start(request, await prover.identify(request.sender, pepper));
     } catch (e) {
       const known = e instanceof Problem || e instanceof Refused;
       if (!known) console.error(e);
@@ -265,12 +279,12 @@ export class Service {
 
   /** After a restart: picks up what was interrupted. */
   async resume() {
-    const { store, prover, pepper } = this.o;
+    const { store } = this.o;
     const unproven = store.unproven(now() - HOUR);
     for (const r of store.inStatus("sending")) {
       if (r.kind === "pay" || r.kind === "withdraw") store.update(r.id, { status: r.tx ? "unconfirmed" : "waiting" });
     }
-    for (const r of unproven) await this.handle(r, await prover.identify(r.sender, pepper));
+    for (const r of unproven) await this.handle(r);
   }
 
   private settling = false;
@@ -399,6 +413,12 @@ export class Service {
         returned: r.gift !== null && store.gift(r.gift)?.status === "returned",
       })),
     };
+  }
+
+  /** The same, for an owner who wrote an email `seconds` ago and waits for it. */
+  awaited(address: string, subject: string, seconds: number) {
+    this.expect();
+    return { ...this.activity(address), stray: this.o.store.stray(subject, address, now() - Math.min(seconds, HOUR) - 5) };
   }
 
   /** What the owner sees after signing in. */

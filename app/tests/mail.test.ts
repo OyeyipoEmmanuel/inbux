@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { dollars, parse } from "../src/command.ts";
-import { readMail } from "../src/dkim.ts";
+import { mailboxOf, readMail } from "../src/dkim.ts";
 import { letter } from "../src/letters.ts";
+import { lull } from "../src/mailbox.ts";
 import { SimulatedGmail } from "../src/simulated.ts";
 
 const gmail = new SimulatedGmail();
@@ -60,4 +61,21 @@ test("shows dollars", () => {
 test("letters escape what people write", () => {
   const { html } = letter({ to: "a@gmail.com", subject: "x", title: "<script>", lines: ['"><img src=x>'] });
   assert.ok(!html.includes("<script>") && !html.includes("<img"));
+});
+
+test("knows one mailbox by all its spellings", () => {
+  assert.equal(mailboxOf(" J.oe+shop@Gmail.com "), "joe@gmail.com");
+  for (const a of ["joe@yahoo.com", "joe", "@gmail.com", "+x@gmail.com", "a b@gmail.com", "a@b@gmail.com", `${"a".repeat(60)}@gmail.com`]) {
+    assert.equal(mailboxOf(a), undefined, a);
+  }
+});
+
+test("looks for mail sooner while somebody waits", async () => {
+  const time = async (over: boolean) => {
+    const start = Date.now();
+    await lull(() => over, 20);
+    return Date.now() - start;
+  };
+  assert.ok((await time(true)) < 100);
+  assert.ok((await time(false)) >= 180);
 });

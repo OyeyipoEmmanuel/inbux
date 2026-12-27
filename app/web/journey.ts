@@ -1,5 +1,5 @@
 /** Shows that something is happening, step by step: a turning ring that ends as a drawn check. */
-import { fingerprint, h, icons, svg, type Child } from "./ui.ts";
+import { fingerprint, h, icons, svg, titled, type Child } from "./ui.ts";
 
 /** "you" means it is the person's turn. */
 export type State = "busy" | "you" | "done" | "bad";
@@ -40,6 +40,7 @@ export function journey(level: "h1" | "h2") {
     shown = now;
     sign.setAttribute("data-state", state);
     title.textContent = heading;
+    titled(heading);
     text.replaceChildren(...[words].flat().filter((x): x is Node | string => !!x) as (Node | string)[]);
     list.replaceChildren(...steps.map((s, i) => {
       const kind = i < over ? "done" : i === over && state === "busy" ? "now" : "";

@@ -113,13 +113,29 @@ export function action(label: string, busy: string, work: () => Promise<unknown>
   return h("div", { class: "stack tight" }, h("div", {}, button), error);
 }
 
-/** Runs `look` again and again until the page changes or it returns null. Rests while the tab is hidden. */
-export function repeat(page: AbortSignal, look: () => Promise<number | null>) {
+const TITLE = document.title;
+/** Names the browser tab, for people who are in another one. */
+export const titled = (text?: string) => {
+  document.title = text ? `${text} · Inbux` : TITLE;
+};
+
+/**
+ * Runs `look` again and again until the page changes or it returns null, and at once when the person
+ * comes back. Rests while the tab is hidden, unless `keep` says that something is about to happen.
+ */
+export function repeat(page: AbortSignal, look: () => Promise<number | null>, keep = () => false) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let [looking, over] = [false, false];
   const next = async (): Promise<void> => {
-    if (page.aborted) return;
-    if (document.hidden) return document.addEventListener("visibilitychange", next, { once: true });
+    clearTimeout(timer);
+    if (page.aborted || looking || over || (document.hidden && !keep())) return;
+    looking = true;
     const wait = await look().catch(() => 3000);
-    if (wait !== null) setTimeout(next, wait);
+    looking = false;
+    if (wait === null) over = true;
+    else timer = setTimeout(next, wait);
   };
+  document.addEventListener("visibilitychange", next, { signal: page });
+  addEventListener("focus", next, { signal: page });
   next();
 }

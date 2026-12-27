@@ -45,6 +45,13 @@ function bytes(value: unknown, shortest: number, longest = shortest): Buffer {
   if (b.length < shortest || b.length > longest) throw new Problem("A field has the wrong length.");
   return b;
 }
+function asked(text: string): [string, number] {
+  try {
+    const [subject, seconds] = JSON.parse(Buffer.from(text, "base64url").toString());
+    if (typeof subject === "string" && seconds >= 0) return [subject, seconds];
+  } catch {}
+  throw new Problem("That is not an email.");
+}
 const signed = (b: Body) => ({
   authenticatorData: bytes(b.authenticatorData, 37, 1024),
   clientData: bytes(b.clientData, 1, 1024),
@@ -100,11 +107,13 @@ function api(world: World, origin: string, cookie: string) {
         store.addPasskey(open.slice(-32), passkey, bytes(b.credential, 1, 1023).toString("base64url"));
         return { open, recover: accountCommand("recover", passkey) };
       }
-      case "GET passkeys/:id":
+      case "GET passkeys/:id": {
+        const email = store.emailFor(id!) ?? null;
+        if (!email && store.passkey(id!)) service.expect();
         return {
-          open: store.handled("open", id!), recovering: store.handled("recover", id!),
-          email: store.emailFor(id!) ?? null, readyAt: store.recoveryBy(id!)?.ready_at ?? null, active: !!store.passkey(id!)?.address,
+          open: store.handled("open", id!), recovering: store.handled("recover", id!), email, readyAt: store.recoveryBy(id!)?.ready_at ?? null, active: !!store.passkey(id!)?.address,
         };
+      }
 
       case "POST challenge":
         return { challenge: sessions.challenge() };
@@ -128,6 +137,11 @@ function api(world: World, origin: string, cookie: string) {
         return service.account(me());
       case "GET activity":
         return service.activity(me());
+      case "GET activity/:id": {
+        // The subject of the email the owner just wrote, and how long ago.
+        const [subject, seconds] = asked(id!);
+        return service.awaited(me(), subject, seconds);
+      }
       case "POST account/:id":
         if (id !== "add") return;
         allow(limits.dollars, me());

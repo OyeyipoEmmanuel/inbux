@@ -55,5 +55,12 @@ site(
   { service: practiceService, store: practiceStore, address, open: true, delay: simulated.delay, practice },
   origin,
 ).listen(port, process.env.HOST, () => console.log(`Inbux is running: ${origin}`));
-if (mail) await watch(mail, async (raw) => console.log("email", await service.receive(raw)));
+if (mail) {
+  await watch(mail, async (raw) => {
+    const request = await service.accept(raw);
+    if (typeof request === "string") return console.log("email", request);
+    // Remembered now, so the next email need not wait for this one's proof.
+    service.handle(request).then((outcome) => console.log("email", outcome), console.error);
+  }, () => service.expecting);
+}
 else console.log("No mailbox set up, so only practice mode works. Fill in .env to read real email.");

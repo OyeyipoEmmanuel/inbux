@@ -32,8 +32,22 @@ export function sender({ user, pass, smtp, address }: MailSettings) {
 
 const TRIES = 3;
 
-/** Hands every unread email to `receive`, forever. Reconnects when the line drops. */
-export async function watch(settings: MailSettings, receive: (raw: Buffer) => Promise<unknown>) {
+/** Resolves when `over` says so, looking every two seconds, or after twenty. */
+export const lull = (over: () => boolean, step = 2000) =>
+  new Promise<void>((resolve) => {
+    let n = 0;
+    const timer = setInterval(() => {
+      if (++n < 10 && !over()) return;
+      clearInterval(timer);
+      resolve();
+    }, step);
+  });
+
+/**
+ * Hands every unread email to `receive`, forever. Reconnects when the line drops.
+ * Gmail can be slow to announce new mail, so while `hurry` holds we keep asking.
+ */
+export async function watch(settings: MailSettings, receive: (raw: Buffer) => Promise<unknown>, hurry: () => boolean) {
   /** Emails that failed on our side, so that one we can never read does not hold up the rest. */
   const failed = new Map<number, number>();
   for (let wait = 1; ; wait = Math.min(wait * 2, 60)) {
@@ -74,7 +88,9 @@ export async function watch(settings: MailSettings, receive: (raw: Buffer) => Pr
         wait = 1;
         // Idling makes the mailbox tell us about new mail, but does not itself return then.
         // Looks again after a while anyway.
-        await Promise.race([client.idle(), new Promise<void>((r) => (wake = r)), new Promise((r) => setTimeout(r, 20_000))]);
+        let woken = false;
+        await Promise.race([client.idle(), new Promise<void>((r) => (wake = r)), lull(() => woken || hurry())]);
+        woken = true;
         arrived = true;
       }
     } catch (e) {

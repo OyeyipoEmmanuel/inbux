@@ -1,9 +1,9 @@
 import { get, link, post, practice, Refusal } from "../api.ts";
 import { go, type Page } from "../app.ts";
-import { compose } from "../compose.ts";
+import { compose, otherWay, waiting } from "../compose.ts";
 import { journey, type View } from "../journey.ts";
 import { approve, fromHex, type ToApprove } from "../passkey.ts";
-import { action, face, h, icons, repeat, sum } from "../ui.ts";
+import { action, face, h, icons, repeat, sum, titled } from "../ui.ts";
 import { signInButton } from "./open.ts";
 
 interface Payment {
@@ -29,6 +29,14 @@ interface Account extends Live {
   /** When another passkey takes over, in seconds. */
   replacedAt: number | null;
   balance: string;
+}
+/** An email this page asked for. */
+interface Asked {
+  subject: string;
+  write: () => void;
+  since: number;
+  /** It came, but from an address without an account. */
+  stray?: boolean;
 }
 const STATUS: Record<string, string> = { sending: "Sending", unconfirmed: "Checking", failed: "Did not go through" };
 
@@ -70,13 +78,15 @@ const state = (r: Payment) =>
   r.returned ? "You took it back" : expired(r) ? "Expired, not sent"
   : r.status === "waiting" ? (r.ready ? "Needs your approval" : "Getting ready")
   : r.status === "done" ? `${r.incoming ? "Received" : "Sent"} ${when(r.time)}` : STATUS[r.status] ?? when(r.time);
+/** The email we wait for, as the server reads it. */
+const about = (a: Asked) => btoa(JSON.stringify([a.subject, Math.round((Date.now() - a.since) / 1000)])).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Follows one payment from the email to Stellar. */
-function follower(from: string, close: () => void, changed: () => void) {
+function follower(address: string, from: string, close: () => void, changed: () => void) {
   const { node, show } = journey("h2");
   const steps = ["Email received", "Private proof made", "Approved with your passkey", "Money moved on Stellar"];
-  const quiet = (label: string, onclick: () => void) => h("button", { type: "button", class: "quiet", onclick }, label);
+  const quiet = (label: string, onclick: (e: Event) => void) => h("button", { type: "button", class: "quiet", onclick }, label);
 
   const approveNow = (r: Payment) => action("Approve with my passkey", "Waiting for you…", async () => {
     // Fresh, because the approval's time limit starts at the server's clock.
@@ -86,15 +96,18 @@ function follower(from: string, close: () => void, changed: () => void) {
     await post(`/requests/${r.id}/approve`, approval).finally(changed);
   }, "wide");
 
-  const view = (r: Payment | undefined, asked: { subject: string; write: () => void; since: number } | undefined, gift: boolean): View => {
-    if (!r) {
+  const view = (r: Payment | undefined, asked: Asked | undefined, gift: boolean): View => {
+    if (!r && asked?.stray) {
       return {
-        state: "busy", title: "Waiting for your email", steps,
-        text: asked && Date.now() - asked.since > 90_000 && !practice()
-          ? `Still nothing. Check that you sent it from ${from} and did not change the subject.`
-          : practice() ? "Press Send in the practice mailbox. This moves on by itself."
-          : `Press Send in Gmail, from ${from}, then come back here. This moves on by itself.`,
-        end: () => h("div", { class: "row" }, asked && quiet("Write it again", asked.write), quiet("Cancel", close)),
+        state: "bad", title: "That came from another Gmail", text: `Your email arrived, but not from ${from}. Switch to that account in Gmail and send it again. No money was moved.`,
+        end: () => h("div", { class: "row" }, h("button", { type: "button", onclick: asked.write }, "Write it again"), quiet("Cancel", close)),
+      };
+    }
+    if (!r) {
+      const other = asked && otherWay(address, asked.subject);
+      return {
+        state: "busy", ...waiting(from), steps,
+        end: () => h("div", { class: "row" }, asked && quiet("Write it again", asked.write), other && quiet(other.label, other.run), quiet("Cancel", close)),
       };
     }
     const end = (label: string) => () => h("div", { class: "row" }, h("button", { type: "button", onclick: close }, label), h("a", { class: "button quiet", href: link(`/pay/${r.id}`) }, "See the receipt"));
@@ -140,9 +153,11 @@ export const account: Page = async ({ config, page, redraw }) => {
       : !known ? "Enter a Gmail address or a Stellar address." : "";
     if (error.textContent) return;
     const subject = `Send $${n} to ${who}`;
-    const write = () => compose(config.address, subject, a.address);
-    following = { asked: { subject, write, since: Date.now() }, seen: new Set(a.activity.map((r) => r.id)) };
-    follow();
+    const write = () => {
+      following = { asked: { subject, write, since: Date.now() }, seen: new Set(a.activity.map((r) => r.id)) };
+      compose(config.address, subject, a.address);
+      follow();
+    };
     write();
   };
   const form = h("form", { class: "card ask", onsubmit: submit },
@@ -153,7 +168,7 @@ export const account: Page = async ({ config, page, redraw }) => {
     h("button", { type: "submit", class: "wide" }, practice() ? "Put it in the mailbox" : "Write it in Gmail", icons.arrow()),
     h("p", { class: "small soft" }, "Nothing moves until you approve it with your passkey. A Stellar address works too."));
 
-  let following: { id?: string; asked?: { subject: string; write: () => void; since: number }; seen: Set<string> } | undefined;
+  let following: { id?: string; asked?: Asked; seen: Set<string> } | undefined;
   const closed = new Set<string>();
   const close = () => {
     if (following?.id) closed.add(following.id);
@@ -162,7 +177,7 @@ export const account: Page = async ({ config, page, redraw }) => {
     to.value = "";
     follow();
   };
-  const progress = follower(a.address, close, () => look());
+  const progress = follower(config.address, a.address, close, () => look());
   const panel = h("section", { class: "card", tabindex: "-1" }, progress.node);
   const place = h("div", { class: "as-is" }, form);
   /** Shows the payment being followed. True when it has just finished. */
@@ -174,6 +189,7 @@ export const account: Page = async ({ config, page, redraw }) => {
     if (!following && recent) following = { seen: new Set() };
     if (following && !following.id && recent) following.id = recent.id;
     if (!following) {
+      titled();
       if (!form.isConnected) place.replaceChildren(form);
       return false;
     }
@@ -249,7 +265,9 @@ export const account: Page = async ({ config, page, redraw }) => {
   };
   /** Only what changes often. The rest follows when something did. */
   const look = async () => {
-    const news = await get<Live>("/activity");
+    const asked = following?.id ? undefined : following?.asked;
+    const { stray, ...news } = await get<Live & { stray?: boolean }>(`/activity${asked ? `/${about(asked)}` : ""}`);
+    if (asked) asked.stray = !!stray;
     if (live(news) === seen) {
       if (following && !following.id) follow();
       if (Date.now() - loaded > 30_000) await load();
@@ -275,8 +293,8 @@ export const account: Page = async ({ config, page, redraw }) => {
       redraw();
       return null;
     }
-    return following && finished !== following.id ? 1200 : 3000;
-  }), 1200);
+    return following && finished !== following.id ? 1000 : 3000;
+  }, () => !!following && finished !== following.id), 1000);
 
   return h("div", { class: "account" },
     h("div", { class: "me" }, face(a.address), h("p", {}, ...named(a.address)),

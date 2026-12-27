@@ -58,6 +58,17 @@ function tags(value: string): Record<string, string> {
   );
 }
 
+/**
+ * One mailbox has many spellings: `J.oe+shop@Gmail.com` is `joe@gmail.com`. Undefined if it is not Gmail.
+ * The prover decides with the same rules, but it may be busy, and the owner is watching.
+ */
+export function mailboxOf(address: string): string | undefined {
+  const [, local, domain] = /^([^@]*)@(.*)$/s.exec(address.trim().toLowerCase()) ?? [];
+  if (domain !== "gmail.com" || address.trim().length > 64) return;
+  const name = local!.split("+")[0]!.replaceAll(".", "");
+  return /^[!-~]+$/.test(name) && !/[<>",()]/.test(name) ? `${name}@${domain}` : undefined;
+}
+
 /** The address in a From header, where it always comes last. */
 export const addressIn = (from: string) => (from.endsWith(">") ? from.slice(from.lastIndexOf("<") + 1, -1) : from);
 

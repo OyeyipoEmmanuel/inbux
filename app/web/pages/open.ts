@@ -1,7 +1,7 @@
 import { box, get, link, post, practice } from "../api.ts";
 import type { Page } from "../app.ts";
 import { go } from "../app.ts";
-import { compose } from "../compose.ts";
+import { compose, otherWay, waiting } from "../compose.ts";
 import { journey } from "../journey.ts";
 import { create, signIn } from "../passkey.ts";
 import { action, h, icons, lines, repeat } from "../ui.ts";
@@ -73,6 +73,7 @@ const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
     sessionStorage.setItem(key, JSON.stringify(Object.assign(started, { sent: Date.now() })));
     follow(null);
   };
+  const other = otherWay(config.address, subject);
   const top = h("div", {}, progress(1));
   const root = h("div", { class: "card sheet-page stack" }, top,
     h("h1", {}, "Now send one email"),
@@ -95,10 +96,9 @@ const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
       track({ state: "busy", title: "We got your email", text: "Now we are making a private proof, so your address never appears on Stellar. This takes about 20 seconds.", steps: stages, over: 1 });
     } else if (started.sent) {
       track({
-        state: "busy", title: "Waiting for your email",
-        text: Date.now() - started.sent > 90_000 ? `Still nothing. Check that you sent it from ${address} and did not change the subject.`
-          : "Press Send in Gmail, then come back here. This page moves on by itself.", steps: stages,
-        end: () => h("div", { class: "row" }, h("button", { type: "button", class: "quiet", onclick: write }, "Write it again"), again()),
+        state: "busy", ...waiting(address), steps: stages,
+        end: () => h("div", { class: "row" }, h("button", { type: "button", class: "quiet", onclick: write }, "Write it again"),
+          other && h("button", { type: "button", class: "quiet", onclick: other.run }, other.label), again()),
       });
     }
   };
@@ -131,8 +131,8 @@ const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
       return 3000;
     }
     follow(p.email);
-    return 1200;
-  });
+    return 1000;
+  }, () => !!started.sent);
   return root;
 };
 export const open = steps("open");

@@ -95,6 +95,15 @@ export class Store {
       (status = 'waiting' OR (status = 'sending' AND kind IN ('open', 'recover'))) ORDER BY rowid`;
     return this.db.prepare(sql).all(time) as unknown as Request[];
   }
+  /**
+   * Whether this email came from an address without an account instead: the owner has
+   * several Gmails and picked the wrong one.
+   */
+  stray(subject: string, owner: string, time: number): boolean {
+    const sql = `SELECT 1 FROM requests WHERE subject = ? AND sender != ? AND time > ? AND status = 'failed'
+      AND sender NOT IN (SELECT address FROM passkeys WHERE address IS NOT NULL)`;
+    return !!this.db.prepare(sql).get(subject, owner, time);
+  }
   countSince(sender: string, time: number): number {
     return (this.db.prepare("SELECT count(*) n FROM requests WHERE sender = ? AND time > ?").get(sender, time) as any).n;
   }

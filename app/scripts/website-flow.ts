@@ -75,10 +75,10 @@ try {
     await page.getByLabel("Your Gmail address").fill("maria@gmail.com");
     await button("Create my passkey").click();
     await heading("Now send one email");
-    await page.evaluate(() => { window.open = (url) => ((document.title = String(url)), null); });
+    await page.evaluate(() => { window.open = (url) => ((window.name = String(url)), null); });
     await button("Write it in Gmail").click();
     await heading("Waiting for your email");
-    const url = new URL(await page.title());
+    const url = new URL(await page.evaluate(() => window.name));
     assert.equal(url.origin + url.pathname, "https://mail.google.com/mail/");
     assert.equal(url.searchParams.get("to"), "pay@inbux.app");
     assert.match(url.searchParams.get("su")!, /^open account [0-9a-f]{32}$/);
