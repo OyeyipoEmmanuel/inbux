@@ -104,6 +104,11 @@ export class Store {
       AND sender NOT IN (SELECT address FROM passkeys WHERE address IS NOT NULL)`;
     return !!this.db.prepare(sql).get(subject, owner, time);
   }
+  /** The email that opened this account. */
+  opening(address: string) {
+    const sql = "SELECT * FROM requests WHERE sender = ? AND kind = 'open' AND status = 'done' ORDER BY time DESC LIMIT 1";
+    return this.db.prepare(sql).get(address) as unknown as Request | undefined;
+  }
   countSince(sender: string, time: number): number {
     return (this.db.prepare("SELECT count(*) n FROM requests WHERE sender = ? AND time > ?").get(sender, time) as any).n;
   }

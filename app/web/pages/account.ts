@@ -1,8 +1,9 @@
 import { get, link, post, practice, Refusal } from "../api.ts";
 import { go, type Page } from "../app.ts";
-import { compose, otherWay, tell, waiting } from "../compose.ts";
+import { compose, otherWay, waiting } from "../compose.ts";
 import { journey, type View } from "../journey.ts";
 import { approve, fromHex, type ToApprove } from "../passkey.ts";
+import { tell } from "../share.ts";
 import { action, face, h, icons, repeat, sum, titled } from "../ui.ts";
 import { signInButton } from "./open.ts";
 
@@ -120,7 +121,7 @@ function follower(address: string, from: string, close: () => void, changed: () 
       };
     }
     if (r.status === "done") {
-      const told = tell({ from, to: r.who, amount: r.amount, waiting: gift });
+      const told = tell({ to: r.who, amount: r.amount, waiting: gift });
       const next = h("div", { class: "row" }, h("button", { type: "button", class: told ? "quiet" : "", onclick: close }, "Send another"),
         h("a", { class: "button quiet", href: link(`/pay/${r.id}`) }, "See the receipt"));
       return { state: "done", title: `${r.amount} sent`, text: gift ? `${r.who} has no account yet, so it is waiting for them.` : `${r.who} has it now.`, end: () => h("div", { class: "stack" }, told, next) };

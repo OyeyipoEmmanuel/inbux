@@ -49,6 +49,8 @@ export type Cheat = "amount" | "recipient" | "again";
 
 const packApproval = (a: Approval) =>
   JSON.stringify([hex(a.authenticator_data), hex(a.client_data), hex(a.signature), String(a.expires)]);
+/** The same subject keeps an answer in the thread of the email. */
+const answer = (r: Request) => `Re: ${r.subject.slice(0, 200)}`;
 const unpackApproval = (text: string): Approval => {
   const [data, client, signature, expires] = JSON.parse(text);
   const bytes = (s: string) => Buffer.from(s, "hex");
@@ -368,8 +370,12 @@ export class Service {
     await this.reply(r, `${amount} sent to ${r.recipient}`,
       [gift && r.kind === "pay" ? "They do not have an account yet. The money is waiting for them." : "It has arrived."], proof);
     if (r.kind !== "pay") return;
+    // Out of nowhere, this reads like a scam to a spam filter. As an answer to the email
+    // that opened the account it does not, so those who have one get it there.
+    const opening = store.opening(r.recipient!);
     await this.post(letter({
-      to: r.recipient!, subject: `${r.sender} sent you ${amount}`, title: `You have ${amount}`,
+      to: r.recipient!, title: `You have ${amount}`,
+      ...(opening ? { subject: answer(opening), replyTo: opening.message_id } : { subject: `${r.sender} sent you ${amount}` }),
       lines: [`${r.sender} sent it to your email address.`,
         gift ? "Open your account to use it. It takes about a minute." : "It is already in your account."],
       button: gift ? { text: "Open your account", url } : { text: "See your account", url: `${url}/account` },
@@ -531,8 +537,7 @@ export class Service {
     return "Something went wrong on our side. Please try again.";
   }
   private reply(r: Request, title: string, lines: string[], button?: { text: string; url: string }) {
-    const subject = `Re: ${r.subject.slice(0, 200)}`;
-    return this.post(letter({ to: r.sender, subject, title, lines, replyTo: r.message_id, ...(button && { button }) }));
+    return this.post(letter({ to: r.sender, subject: answer(r), title, lines, replyTo: r.message_id, ...(button && { button }) }));
   }
   /** A lost email must not undo a payment that happened. */
   private async post(l: Letter) {

@@ -1,9 +1,9 @@
 /** One payment, from the email to Stellar: approve it, watch it happen, then try to cheat. */
 import { get, link, post, practice, Refusal } from "../api.ts";
 import type { Page } from "../app.ts";
-import { tell } from "../compose.ts";
 import { mark, type State } from "../journey.ts";
 import { approve, fromHex, type ToApprove } from "../passkey.ts";
+import { tell } from "../share.ts";
 import { action, explorer, h, icons, receipt, repeat } from "../ui.ts";
 
 interface Request extends ToApprove {
