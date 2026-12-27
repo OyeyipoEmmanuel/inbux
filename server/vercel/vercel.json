@@ -4,6 +4,11 @@
   "outputDirectory": "public",
   "routes": [
     {
+      "src": "/(?!api/)(.*)",
+      "headers": { "x-vercel-enable-rewrite-caching": "1" },
+      "continue": true
+    },
+    {
       "src": "/(.*)",
       "dest": "https://35-225-28-34.sslip.io/$1",
       "transforms": [

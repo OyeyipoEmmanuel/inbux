@@ -54,6 +54,10 @@ export function website(): { files: Map<string, File>; inline: string } {
     const text = readFileSync(join(WEB, name), "utf8").replaceAll("\r\n", "\n");
     add("/" + name.replaceAll("\\", "/"), type, name.endsWith(".ts") ? stripTypeScriptTypes(text) : text, "no-cache");
   }
+  // Scripts import each other, so without this the browser would find them one trip at a time.
+  const page = files.get("/index.html")!;
+  const scripts = [...files].filter(([, f]) => f.type === TYPES[".js"]).map(([path]) => `<link rel="modulepreload" href="${path}" />`);
+  add("/index.html", page.type, (page.content as string).replace("</head>", `${scripts.join("\n")}\n</head>`), page.cache);
   // The page may run its own import map, and no other inline script.
   const map = /<script type="importmap">([\s\S]*?)<\/script>/.exec(files.get("/index.html")!.content as string)![1]!;
   return { files, inline: `'sha256-${sha256(map).toString("base64")}'` };

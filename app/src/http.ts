@@ -186,6 +186,8 @@ export function site(real: World | undefined, practice: World, origin: string) {
       const small = file.gzip && /\bgzip\b/.test(String(req.headers["accept-encoding"]));
       if (small) res.setHeader("content-encoding", "gzip");
       res.setHeader("vary", "accept-encoding");
+      // Vercel may keep the website's files near visitors. Answers from the API are never kept.
+      res.setHeader("vercel-cdn-cache-control", "max-age=600, stale-while-revalidate=86400");
       return send(200, file.type, small ? file.gzip! : file.content, file.cache);
     }
     let [status, value]: [number, object] = [404, { error: "Not found." }];
