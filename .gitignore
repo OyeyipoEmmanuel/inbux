@@ -9,3 +9,4 @@ test_snapshots/
 .secrets/
 !.env.example
 .vercel/
+deployments/localhost/

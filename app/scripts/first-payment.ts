@@ -6,7 +6,7 @@ import { Prover } from "../src/prover.ts";
 import { SimulatedGmail, SimulatedPhone } from "../src/simulated.ts";
 
 const DOLLAR = 10_000_000n;
-const missing = () => { throw new Error("Run `npm run deploy` first"); };
+const missing = () => { throw new Error("Run `npm start` in the main folder first"); };
 const relayer = Keypair.fromSecret(secret("relayer", missing));
 const pepper = secret("pepper", missing);
 const inbux = await Inbux.connect(readJson<Deployment>("deployments/localhost/simulated.json"), relayer);

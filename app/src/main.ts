@@ -11,7 +11,7 @@ import { Service } from "./service.ts";
 import { Store } from "./store.ts";
 
 const missing = () => {
-  throw new Error("Run `npm run deploy` first");
+  throw new Error("Run `npm start` in the main folder first");
 };
 const port = Number(process.env.PORT ?? 4321);
 const url = process.env.INBUX_URL || `http://localhost:${port}`;

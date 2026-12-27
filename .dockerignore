@@ -1,0 +1,7 @@
+.git
+.env
+.secrets
+keys
+target
+**/node_modules
+deployments/localhost

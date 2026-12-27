@@ -1,0 +1,19 @@
+# docker compose up, then open http://localhost:4321
+services:
+  inbux:
+    build: .
+    init: true
+    ports:
+      - "127.0.0.1:4321:4321"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      # Made the first time, and needed again the next time.
+      - keys:/inbux/keys
+      - secrets:/inbux/.secrets
+      - contracts:/inbux/deployments/localhost
+volumes:
+  keys:
+  secrets:
+  contracts:

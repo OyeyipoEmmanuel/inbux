@@ -1,0 +1,12 @@
+{
+  "name": "inbux",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node start.ts",
+    "test": "cargo test --release && npm --prefix app test"
+  }
+}

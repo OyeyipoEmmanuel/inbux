@@ -32,7 +32,7 @@ in your own Sent folder does not work, because it has no signature.`;
 
 interface Saved { address: string; code: string; key: string; payer: string }
 const FILE = process.env.INBUX_RESCUE ?? ".secrets/rescue.json";
-const deployment = readJson<Deployment>(process.env.INBUX_DEPLOYMENT ?? "deployments/inbux.app/gmail.json");
+const deployment = readJson<Deployment>(process.env.INBUX_DEPLOYMENT ?? "deployments/useinbux.vercel.app/gmail.json");
 
 class Stop extends Error {}
 

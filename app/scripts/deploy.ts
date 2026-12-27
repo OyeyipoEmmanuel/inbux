@@ -21,7 +21,7 @@ const kind = process.argv[2];
 if (kind !== "gmail" && kind !== "simulated") throw new Error("Usage: npm run deploy -- gmail|simulated [file.wasm]");
 /** The name of the key Gmail signs with now, as seen in real emails. */
 const GMAIL_SELECTOR = "20260707";
-const wasm = readFileSync(process.argv[3] ?? "../target/wasm32v1-none/release/inbux.wasm");
+const wasm = readFileSync(process.argv[3] ?? "../contracts/inbux.wasm");
 const newKey = () => Keypair.random().secret();
 const relayer = Keypair.fromSecret(secret("relayer", newKey));
 const issuer = Keypair.fromSecret(secret("test-dollar-issuer", newKey));
