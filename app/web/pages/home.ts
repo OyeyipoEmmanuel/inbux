@@ -133,11 +133,11 @@ export const home: Page = ({ config, page, shown }) => {
 
   shown(() => {
     fitWord(node.querySelector(".word")!, page);
-    import("../motion.ts").then((m) => m.animate(node, page)).catch((e) => {
+    void top.begin(page);
+    return import("../motion.ts").then((m) => m.animate(node, page)).catch((e) => {
       console.error(e);
       top.node.classList.remove("wait");
     });
-    void top.begin(page);
   });
   return node;
 };

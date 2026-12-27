@@ -50,6 +50,7 @@ body:not(.landing) .links { visibility: hidden; }
 .bar-end { grid-column: 3; display: flex; gap: 20px; align-items: center; justify-self: end; }
 .bar .button { min-height: 42px; padding: 0 18px; }
 .inside .bar-end { visibility: hidden; }
+.burger, .menu { display: none; }
 .notice { padding: 9px 24px; background: var(--ink); color: #fff; text-align: center; font-size: 0.88rem; }
 .notice a { color: #fff; }
 body:not(.landing) { background: var(--mist); }
@@ -491,7 +492,19 @@ details[open] > summary i { rotate: 45deg; }
 @media (max-width: 920px) {
   .links { display: none; }
   .bar { grid-template-columns: 1fr auto; }
-  .bar-end { grid-column: 2; }
+  .bar-end { grid-column: 2; gap: 12px; }
+  .burger { visibility: visible; position: relative; display: block; width: 44px; min-height: 44px; margin-right: -10px; padding: 0; background: none; }
+  .burger i { position: absolute; left: 11px; top: 21px; width: 22px; height: 2px; border-radius: 2px; background: var(--ink); translate: 0 -4px; }
+  .burger i + i { translate: 0 4px; }
+  .burger.open i { translate: none; rotate: 45deg; }
+  .burger.open i + i { rotate: -45deg; }
+  .menu:popover-open { display: flex; }
+  .menu { position: fixed; inset: var(--top, 68px) 0 0; flex-direction: column; width: 100%; height: auto; max-height: none; margin: 0; padding: 10px var(--edge) max(24px, env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; border: 0; background: #fff; color: var(--ink); }
+  .menu > a { flex: none; padding: 17px 0; border-bottom: 1px solid var(--line); color: var(--ink); font-size: 1.4rem; font-weight: 550; letter-spacing: -0.03em; text-decoration: none; }
+  .menu-end { display: grid; gap: 10px; margin-top: auto; padding-top: 28px; }
+  .bar .menu-end .button { min-height: 52px; }
+  .menu-more { justify-self: center; padding: 12px; color: var(--soft); font-size: 0.95rem; font-weight: 500; text-decoration: none; }
+  html:has(.menu:popover-open) { overflow: hidden; }
   .with-mailbox, .heist, .asked { grid-template-columns: minmax(0, 1fr); }
   .heist { gap: 44px; }
   .mailbox { position: static; }
@@ -517,10 +530,18 @@ details[open] > summary i { rotate: 45deg; }
   .vault { grid-area: auto; }
   .guards { grid-template-columns: minmax(0, 1fr); gap: 44px; }
 }
+@media (max-width: 920px) and (prefers-reduced-motion: no-preference) {
+  .burger i { transition: translate 200ms var(--ease-out), rotate 200ms var(--ease-out); }
+  .menu { transition: opacity 200ms var(--ease-out), translate 200ms var(--ease-out), overlay 200ms allow-discrete, display 200ms allow-discrete; opacity: 0; translate: 0 -8px; }
+  .menu:popover-open { opacity: 1; translate: none; }
+  @starting-style { .menu:popover-open { opacity: 0; translate: 0 -8px; } }
+}
 @media (max-width: 640px) {
   main { padding: 28px 16px 72px; }
   .home > section { padding-inline: 20px; }
   .bar { padding: 8px 16px; }
+  .menu { padding-inline: 16px; }
+  .bar-end > .button { padding: 0 14px; white-space: nowrap; }
   .landing .sign { display: none; }
   .mail { margin-inline: -8px; padding-inline: 20px; }
   .mail-end button { width: 100%; }
