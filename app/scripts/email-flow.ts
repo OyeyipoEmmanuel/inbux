@@ -89,7 +89,7 @@ try {
   const taps = await Promise.all([approve(maria.phone, id, view.digest), approve(maria.phone, id, view.digest)]);
   step(`Maria approves twice at once -> ${taps.map((t) => t.status)}`);
   assert.deepEqual(taps.map((t) => t.status).sort(), [200, 400]);
-  assert.deepEqual(letters.map((l) => [l.to, l.subject.includes("$20") || l.html.includes("$20")]), [[maria.address, true], [joanne.address, true]]);
+  assert.deepEqual(letters.map((l) => [l.to, l.text.includes("$20")]), [[maria.address, true], [joanne.address, true]]);
   step(`https://stellar.expert/explorer/testnet/tx/${taps.find((t) => t.tx)!.tx}`);
 
   const replay = await service.receive(gmailRaw!);

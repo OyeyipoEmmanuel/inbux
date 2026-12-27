@@ -236,13 +236,13 @@ export class Service {
   }
 
   /** What the payment page shows, and what the passkey needs to sign. */
-  view(id: string) {
+  view(id: string, reader?: string) {
     const { store } = this.o;
     const r = store.request(id);
     if (!r?.units || (r.kind !== "pay" && r.kind !== "withdraw")) return;
     const { passphrase, contract, site } = this.o.inbux.deployment;
     return {
-      id, kind: r.kind, status: r.status, from: r.sender, to: r.recipient, amount: dollars(BigInt(r.units!)),
+      id, kind: r.kind, status: r.status, mine: r.sender === reader, from: r.sender, to: r.recipient, amount: dollars(BigInt(r.units!)),
       digest: r.digest, until: r.time + HOUR, now: now(), tx: r.tx, error: r.error, times: JSON.parse(r.times),
       ready: r.proof !== null, waiting: r.gift !== null && store.gift(r.gift)?.status === "waiting",
       // Whoever got the money may see this page too, and has no use for them.
@@ -372,7 +372,8 @@ export class Service {
       to: r.recipient!, subject: `${r.sender} sent you ${amount}`, title: `You have ${amount}`,
       lines: [`${r.sender} sent it to your email address.`,
         gift ? "Open your account to use it. It takes about a minute." : "It is already in your account."],
-      button: gift ? { text: "Open your account", url } : proof,
+      button: gift ? { text: "Open your account", url } : { text: "See your account", url: `${url}/account` },
+      plain: true,
     }));
   }
 

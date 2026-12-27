@@ -86,10 +86,13 @@ function api(world: World, origin: string, cookie: string) {
   return async (req: IncomingMessage, res: ServerResponse, path: string[]): Promise<object | undefined> => {
     const [what, id, verb] = path as [string?, string?, string?];
     const token = req.headers.cookie?.match(new RegExp(`(?:^|; )${cookie}=([\\w-]+)`))?.[1];
-    const me = () => {
+    const reader = () => {
       // Asked every time, because a recovered account belongs to another passkey.
       const code = sessions.who(token);
-      const address = code && store.passkey(code)?.address;
+      return (code && store.passkey(code)?.address) || undefined;
+    };
+    const me = () => {
+      const address = reader();
       if (!address) throw new SignedOut("Please sign in.");
       return address;
     };
@@ -156,7 +159,7 @@ function api(world: World, origin: string, cookie: string) {
         return service.takeBack(me(), id!, approval(await body(req)));
 
       case "GET requests/:id":
-        return service.view(id!);
+        return service.view(id!, reader());
       case "POST requests/:id/approve":
         return service.approve(id!, approval(await body(req)));
       case "POST requests/:id/cheat": {

@@ -24,9 +24,9 @@ export function sender({ user, pass, smtp, address }: MailSettings) {
     transport.sendMail({
       from: { name: "Inbux", address },
       to: { name: "", address: to },
-      subject, text, html,
+      subject, text, ...(html && { html }),
       ...(replyTo && { inReplyTo: replyTo, references: replyTo }),
-      headers: { "Auto-Submitted": "auto-replied" },
+      headers: { "Auto-Submitted": replyTo ? "auto-replied" : "auto-generated" },
     });
 }
 

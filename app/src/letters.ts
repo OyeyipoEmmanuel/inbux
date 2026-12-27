@@ -3,7 +3,8 @@ export interface Letter {
   to: string;
   subject: string;
   text: string;
-  html: string;
+  /** Left out of emails to people who did not write to us. */
+  html?: string;
   /** Message-ID of the email this answers. */
   replyTo?: string;
   /** The same content in pieces, for the practice mailbox. */
@@ -16,11 +17,13 @@ interface Parts {
   lines: string[];
   button?: { text: string; url: string };
   replyTo?: string;
+  /** Words only. To a spam filter, a styled button from a stranger looks like a scam. */
+  plain?: boolean;
 }
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function letter({ to, subject, title, lines, button, replyTo }: Parts): Letter {
+export function letter({ to, subject, title, lines, button, replyTo, plain }: Parts): Letter {
   const small = "Inbux runs on Stellar's test network. No real money is used.";
   const text = [title, ...lines, button && `${button.text}: ${button.url}`, small].filter(Boolean).join("\n\n");
   const p = (s: string) => `<p style="margin:0 0 14px;font-size:16px;line-height:1.5;color:#4b5260">${escape(s)}</p>`;
@@ -31,5 +34,5 @@ export function letter({ to, subject, title, lines, button, replyTo }: Parts): L
 ${lines.map(p).join("\n")}
 ${button ? `<a href="${escape(button.url)}" style="display:block;margin:24px 0 8px;padding:15px;border-radius:99px;background:#0b0d12;color:#fff;text-align:center;text-decoration:none;font-size:16px;font-weight:600">${escape(button.text)}</a>` : ""}
 </div><p style="max-width:460px;margin:16px auto 0;font-size:13px;color:#5d6470;text-align:center">${small}</p></body></html>`;
-  return { to, subject, text, html, parts: { title, lines, ...(button && { button }) }, ...(replyTo && { replyTo }) };
+  return { to, subject, text, ...(!plain && { html }), parts: { title, lines, ...(button && { button }) }, ...(replyTo && { replyTo }) };
 }

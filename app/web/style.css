@@ -246,6 +246,7 @@ main > div { container-type: inline-size; }
 .who .todo { color: var(--blue); font-weight: 550; }
 .amount { font-weight: 550; font-variant-numeric: tabular-nums; }
 .amount.in { color: var(--green); }
+.amount.gone { color: var(--red); }
 .off .amount { text-decoration: line-through; color: var(--soft); }
 summary { min-height: 44px; font-weight: 600; cursor: pointer; }
 .code { padding-block: 8px; }

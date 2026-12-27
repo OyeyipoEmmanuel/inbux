@@ -60,7 +60,13 @@ test("shows dollars", () => {
 
 test("letters escape what people write", () => {
   const { html } = letter({ to: "a@gmail.com", subject: "x", title: "<script>", lines: ['"><img src=x>'] });
-  assert.ok(!html.includes("<script>") && !html.includes("<img"));
+  assert.ok(!html!.includes("<script>") && !html!.includes("<img"));
+});
+
+test("a plain letter is words only, and keeps its link", () => {
+  const { html, text } = letter({ to: "a@gmail.com", subject: "x", title: "You have $20", lines: ["b@gmail.com sent it."], button: { text: "Open your account", url: "https://inbux.app" }, plain: true });
+  assert.equal(html, undefined);
+  assert.match(text, /You have \$20\n\nb@gmail\.com sent it\.\n\nOpen your account: https:\/\/inbux\.app/);
 });
 
 test("knows one mailbox by all its spellings", () => {

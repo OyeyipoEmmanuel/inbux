@@ -1,6 +1,6 @@
 import { get, link, post, practice, Refusal } from "../api.ts";
 import { go, type Page } from "../app.ts";
-import { compose, otherWay, waiting } from "../compose.ts";
+import { compose, otherWay, tell, waiting } from "../compose.ts";
 import { journey, type View } from "../journey.ts";
 import { approve, fromHex, type ToApprove } from "../passkey.ts";
 import { action, face, h, icons, repeat, sum, titled } from "../ui.ts";
@@ -81,6 +81,8 @@ const named = (who: string) => {
 const HOUR = 3600;
 const expired = (r: Payment) => r.status === "waiting" && Date.now() / 1000 > r.time + HOUR;
 const moving = (r: Payment) => r.status === "sending" || r.status === "unconfirmed";
+/** The money left this account and did not come back. */
+const left = (r: Payment) => !r.incoming && r.status === "done" && !r.returned;
 const state = (r: Payment) =>
   r.returned ? "You took it back" : expired(r) ? "Expired, not sent"
   : r.status === "waiting" ? (r.ready ? "Needs your approval" : "Getting ready")
@@ -117,9 +119,11 @@ function follower(address: string, from: string, close: () => void, changed: () 
         end: () => h("div", { class: "row" }, asked && quiet("Write it again", asked.write), other && quiet(other.label, other.run), quiet("Cancel", close)),
       };
     }
-    const end = (label: string) => () => h("div", { class: "row" }, h("button", { type: "button", onclick: close }, label), h("a", { class: "button quiet", href: link(`/pay/${r.id}`) }, "See the receipt"));
     if (r.status === "done") {
-      return { state: "done", title: `${r.amount} sent`, text: gift ? `${r.who} has no account yet, so it is waiting for them.` : `${r.who} has it now.`, end: end("Send another") };
+      const told = tell({ from, to: r.who, amount: r.amount, waiting: gift });
+      const next = h("div", { class: "row" }, h("button", { type: "button", class: told ? "quiet" : "", onclick: close }, "Send another"),
+        h("a", { class: "button quiet", href: link(`/pay/${r.id}`) }, "See the receipt"));
+      return { state: "done", title: `${r.amount} sent`, text: gift ? `${r.who} has no account yet, so it is waiting for them.` : `${r.who} has it now.`, end: () => h("div", { class: "stack" }, told, next) };
     }
     if (r.status === "failed") return { state: "bad", title: "This did not go through", text: `${r.error ?? "Please try again."} No money was moved.`, end: () => quiet("Try again", close) };
     if (expired(r)) return { state: "bad", title: "This request has expired", text: "No money was moved.", end: () => quiet("Try again", close) };
@@ -230,7 +234,7 @@ export const account: Page = async ({ config, page, redraw }) => {
     list.replaceChildren(...a.activity.map((r) => h("li", { class: `${r.returned || expired(r) || r.status === "failed" ? "off" : ""}${rows && !rows.has(r.id) ? " new" : ""}` },
       h("a", { href: link(`/pay/${r.id}`) }, face(r.who),
         h("span", { class: "who" }, h("b", {}, ...named(r.who)), h("span", { class: r.status === "waiting" && r.ready && !expired(r) ? "todo" : "" }, state(r))),
-        h("span", { class: `amount${r.incoming ? " in" : ""}` }, r.incoming ? `+${r.amount}` : r.amount)))));
+        h("span", { class: `amount${r.incoming ? " in" : left(r) ? " gone" : ""}` }, `${r.incoming ? "+" : left(r) ? "-" : ""}${r.amount}`)))));
     rows = new Set(a.activity.map((r) => r.id));
     // The last people this person paid, ready to be paid again.
     const paid = [...new Set(a.activity.filter((r) => !r.incoming && r.who.includes("@")).map((r) => r.who))].slice(0, 4);

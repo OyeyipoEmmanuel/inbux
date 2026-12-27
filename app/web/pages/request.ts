@@ -1,6 +1,7 @@
 /** One payment, from the email to Stellar: approve it, watch it happen, then try to cheat. */
 import { get, link, post, practice, Refusal } from "../api.ts";
 import type { Page } from "../app.ts";
+import { tell } from "../compose.ts";
 import { mark, type State } from "../journey.ts";
 import { approve, fromHex, type ToApprove } from "../passkey.ts";
 import { action, explorer, h, icons, receipt, repeat } from "../ui.ts";
@@ -9,6 +10,8 @@ interface Request extends ToApprove {
   id: string;
   kind: "pay" | "withdraw";
   status: "waiting" | "sending" | "unconfirmed" | "done" | "failed";
+  /** The reader is signed in as the payer. */
+  mine: boolean;
   from: string;
   to: string;
   amount: string;
@@ -46,6 +49,8 @@ export const request: Page = ({ page, id }) => {
   const top = mark("busy");
   let shown = "";
   let before: string | undefined;
+  /** Approved on this page, so the payer is here even when not signed in. */
+  let approved = false;
   let r: Request;
 
   const cheat = (how: string, label: string) =>
@@ -89,10 +94,12 @@ export const request: Page = ({ page, id }) => {
           const approval = await approve(r, r.kind, fromHex(r.digest));
           setTimeout(look, 300);
           await post(`/requests/${id}/approve`, approval);
+          approved = true;
           await look();
         }, "wide"),
         h("p", { class: "small soft" }, "Not you? Close this page. Without your passkey nothing moves.")),
       r.status === "done" && r.waiting && h("p", {}, `${r.to} has no account yet, so the money is waiting for them. You can take it back until they open one.`),
+      r.status === "done" && r.kind === "pay" && (r.mine || approved) && tell(r),
       checks(r),
       r.status === "done" && r.tx && h("div", { class: "row" },
         h("a", { class: "button quiet", href: explorer(r.tx), target: "_blank", rel: "noreferrer" }, "See it on Stellar"),
@@ -107,7 +114,7 @@ export const request: Page = ({ page, id }) => {
   const look = async (): Promise<number | null> => {
     r = await get<Request>(`/requests/${id}`);
     const expired = r.now > r.until;
-    const now = JSON.stringify([r.status, r.ready, r.times, r.error, r.waiting, r.tx, expired]);
+    const now = JSON.stringify([r.status, r.ready, r.times, r.error, r.waiting, r.tx, expired, r.mine || approved]);
     // Keep the button's own "waiting" state while the passkey prompt is open.
     if (now !== shown) draw(before !== undefined && before !== "done" && r.status === "done");
     shown = now;
