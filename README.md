@@ -106,6 +106,17 @@ sequenceDiagram
 - Fees are small enough for us to pay them. A payment uses about 0.09 XLM of resources on testnet, at most.
 - Dollars already live there. The contract works with any 7-decimal Stellar asset, and can pay out to any Stellar address.
 
+## How people cash out
+
+**Today, on testnet:** put a Stellar address in the subject instead of a Gmail (`Send $20 to G...`) and approve. The money leaves Inbux for that wallet. The contract does this itself, so there is nobody to ask.
+
+**With real money, not built yet:**
+
+1. **Hold USDC.** The contract already works with any 7-decimal Stellar asset, and [Circle issues USDC on Stellar](https://developers.circle.com/stablecoins/usdc-contract-addresses). People could then move it to a wallet or an exchange and sell it there.
+2. **A Withdraw button.** Stellar has [anchors](https://developers.stellar.org/docs/learn/fundamentals/anchors): companies that swap digital dollars for local money, many through one shared standard, [SEP-24](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0024.md). [MoneyGram](https://developer.moneygram.com/moneygram-developer/docs/integrate-moneygram-ramps) does it too. The anchor pays out and does its own identity checks, so Joanne would never need an exchange.
+
+Before that: an audit, a public ceremony for the proving keys, and an agreement with an anchor.
+
 ## What is in this repository
 
 | Folder | What | Language |
