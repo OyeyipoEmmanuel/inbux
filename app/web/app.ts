@@ -6,6 +6,7 @@ import { home } from "./pages/home.ts";
 import { open, recover } from "./pages/open.ts";
 import { request } from "./pages/request.ts";
 import { h, icons, titled } from "./ui.ts";
+import { count } from "./visits.ts";
 
 export interface Config {
   address: string;
@@ -145,4 +146,5 @@ addEventListener("click", (e) => {
   }
   go(a.pathname, a.hash.slice(1));
 });
+count();
 draw();

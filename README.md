@@ -130,6 +130,7 @@ You can build it yourself with `stellar contract build` (Stellar CLI 30.0.1, Rus
 - **Only `@gmail.com` addresses.**
 - **The proving keys were made by one person.** Whoever makes them could keep a secret that forges proofs. With it they could claim money that waits for someone without an account, or start a recovery, which the owner can cancel. They could not spend from an open account, because that needs its passkey. Real money needs a ceremony with many people.
 - **Our server knows who is who.** It reads the emails sent to it, and holds the secret that turns addresses into ids. If that leaked, privacy would be lost, but not money.
+- **Visits are counted** with Vercel Web Analytics. It sets no cookies, and we remove payment ids from the addresses it sees.
 - **Amounts are public**, and so are payments between the same two ids.
 - **You trust our website to show what you approve**, as with any web wallet.
 - **Someone who controls your Gmail can start a recovery.** You have 7 days to cancel it with your passkey, and we email you a warning.
