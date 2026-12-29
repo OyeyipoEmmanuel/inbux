@@ -52,6 +52,10 @@ pub fn prepare(
         subject_len: 0,
         amount_len: 0,
         long_form: false,
+        hold: false,
+        message_id: 0,
+        message_id_len: 0,
+        shown: true,
         to_len: 0,
         from_normalized: sender.clone().into_bytes(),
         to_normalized: vec![],
@@ -59,16 +63,26 @@ pub fn prepare(
     let mut public = vec![];
     match kind {
         Kind::Pay => {
-            let rest = value.strip_prefix(b"send ").ok_or("the subject must start with \"Send\"")?;
+            layout.hold = value.starts_with(&HOLD[SUBJECT.len()..]);
+            let verb = if layout.hold { HOLD } else { SEND };
+            let rest = value
+                .strip_prefix(&verb[SUBJECT.len()..])
+                .ok_or("the subject must start with \"Send\" or \"Hold\"")?;
             layout.amount_len = rest.iter().position(|c| *c == b' ').ok_or("the subject has no amount")?;
             if layout.amount_len > MAX_AMOUNT {
                 return Err("the amount is too long");
             }
             let (amount, rest) = rest.split_at(layout.amount_len);
-            layout.long_form = rest.starts_with(LONG);
-            let to = rest
-                .strip_prefix(if layout.long_form { LONG } else { SHORT })
-                .ok_or("the subject must be \"Send 20 USDC to name@gmail.com\"")?;
+            layout.long_form = rest.starts_with(USDC);
+            let rest = rest.strip_prefix(USDC).unwrap_or(rest);
+            let to = if layout.hold {
+                let rest = rest
+                    .strip_prefix(FOR)
+                    .ok_or("the subject must be \"Hold 20 USDC for name@gmail.com: what for\"")?;
+                &rest[..rest.iter().position(|c| *c == b':').unwrap_or(rest.len())]
+            } else {
+                rest.strip_prefix(TO).ok_or("the subject must be \"Send 20 USDC to name@gmail.com\"")?
+            };
             let recipient = text(to).ok_or("the recipient is not a Gmail address")?;
             layout.to_len = to.len();
             if layout.to_len > MAX_ADDRESS {
@@ -78,6 +92,25 @@ pub fn prepare(
             public.push(identity::id(config, identity::code(config, secret, &recipient), &recipient));
             public.extend(identity::pack(amount));
             layout.to_normalized = recipient.into_bytes();
+            public.push(Fr::from(layout.hold as u64));
+            let mut message_id = vec![];
+            if layout.hold {
+                layout.message_id = find(signed, MESSAGE_ID).ok_or("no Message-ID")?;
+                let value = &signed[layout.message_id + MESSAGE_ID.len()..];
+                layout.message_id_len = find(value, b"\r\n").ok_or("the Message-ID is not complete")?;
+                if layout.message_id_len > MAX_MESSAGE_ID {
+                    return Err("the Message-ID is too long");
+                }
+                message_id = value[..layout.message_id_len].to_ascii_lowercase();
+            }
+            message_id.resize(MAX_MESSAGE_ID, 0);
+            public.extend(identity::pack(&message_id));
+        }
+        // Its subject names somebody, so nobody else should see it.
+        Kind::Own if value.starts_with(b"re:") => {
+            layout.shown = false;
+            layout.subject = 0;
+            public.extend([Fr::from(0u64); MAX_SUBJECT / identity::PACK]);
         }
         Kind::Own => {
             if subject_len > MAX_SUBJECT {
@@ -92,7 +125,13 @@ pub fn prepare(
     let code = if kind == Kind::Pay { identity::code(config, secret, &sender) } else { secret };
     public.insert(0, identity::id(config, code, &sender));
 
-    let end = (from + from_line + 2).max(subject + SUBJECT.len() + subject_len + 2);
+    let mut end = from + from_line + 2;
+    if layout.shown {
+        end = end.max(subject + SUBJECT.len() + subject_len + 2);
+    }
+    if layout.hold {
+        end = end.max(layout.message_id + MESSAGE_ID.len() + layout.message_id_len + 2);
+    }
     let blocks = end.div_ceil(64);
     if blocks > MAX_BLOCKS {
         return Err("the email has too many headers; send a new, short email");

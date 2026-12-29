@@ -2,10 +2,13 @@
 //! block `blocks` onward is public and is hashed by the contract, which also checks
 //! the provider's signature over the whole.
 //!
-//! * `Pay`: the subject is "send <amount> [usdc] to <address>". Public: both ids and
-//!   the amount. Both people stay hidden.
+//! * `Pay`: the subject is "send <amount> [usdc] to <address>", or, to start a deal,
+//!   "hold <amount> [usdc] for <address>" with ": <what for>" after it if the sender
+//!   likes. Public: both ids, the amount, which of the two it is, and for a deal the
+//!   email's Message-ID, which replies will name. Both people stay hidden.
 //! * `Own`: public: the sender's id and the whole subject. Used to open an account,
 //!   recover it, or withdraw to a Stellar address, where the subject names nobody.
+//!   The subject of a reply names somebody, so it may be left out: then it reads as empty.
 //!
 //! Relaxed DKIM canonicalization leaves a line break only between headers, so
 //! "\r\nfrom:" can only be the start of a real From header.
@@ -25,8 +28,12 @@ pub const MAX_SUBJECT: usize = 4 * PACK;
 pub const FROM: &[u8] = b"\r\nfrom:";
 pub const SUBJECT: &[u8] = b"\r\nsubject:";
 pub const SEND: &[u8] = b"\r\nsubject:send ";
-pub const LONG: &[u8] = b" usdc to ";
-pub const SHORT: &[u8] = b" to ";
+pub const HOLD: &[u8] = b"\r\nsubject:hold ";
+pub const USDC: &[u8] = b" usdc";
+pub const TO: &[u8] = b" to ";
+pub const FOR: &[u8] = b" for ";
+pub const MESSAGE_ID: &[u8] = b"\r\nmessage-id:";
+pub const MAX_MESSAGE_ID: usize = 3 * PACK;
 const DOMAIN: &[u8] = b"gmail.com";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -48,6 +55,12 @@ pub struct Layout {
     pub subject_len: usize,
     pub amount_len: usize,
     pub long_form: bool,
+    /// A deal, not a payment.
+    pub hold: bool,
+    pub message_id: usize,
+    pub message_id_len: usize,
+    /// Whether the subject is public.
+    pub shown: bool,
     pub to_len: usize,
     pub from_normalized: Vec<u8>,
     pub to_normalized: Vec<u8>,
@@ -182,6 +195,22 @@ fn address(
     Ok((packed, length))
 }
 
+/// The text of hidden length `len` at the start of `line`, zero after it, with the
+/// one-hot length. If `whole`, it must be all of the header's value.
+fn header_value(cs: &Cs, line: &[Num], max: usize, len: usize, whole: &Num) -> R<(Vec<Num>, Vec<Num>)> {
+    let length = one_hot(cs, max + 1, len)?;
+    let mut inside = Num::one();
+    let mut text = vec![];
+    for i in 0..max {
+        inside -= &length[i];
+        let c = &inside * &line[i];
+        c.enforce_not_equal(&constant(13))?;
+        text.push(c);
+    }
+    zero_if(whole, pick(&length, line) - constant(13))?;
+    Ok((text, length))
+}
+
 impl EmailCircuit {
     /// Hashes the hidden blocks and returns their bytes, lower-cased, zero after the
     /// last block in use. Checks public inputs 0 to 2.
@@ -246,9 +275,14 @@ impl EmailCircuit {
 
     fn payment(&self, cs: &Cs, bytes: &[Num], pepper: &Num, public: &[Num]) -> R<()> {
         let l = &self.layout;
-        let rest = LONG.len() + MAX_ADDRESS + 2;
+        let rest = USDC.len() + FOR.len() + MAX_ADDRESS + 2;
         let (line, _) = window(cs, bytes, l.subject, SEND.len() + MAX_AMOUNT + rest)?;
-        literal(&line, SEND)?;
+        let hold = num(&bit(cs, l.hold)?);
+        hold.enforce_equal(&public[2])?;
+        let pays = Num::one() - &hold;
+        for (v, (s, h)) in line.iter().zip(SEND.iter().zip(HOLD)) {
+            v.enforce_equal(&(constant(*s as u64) + &hold * (Fr::from(*h) - Fr::from(*s))))?;
+        }
         let line = &line[SEND.len()..];
         // The contract reads the amount; here it is only copied out.
         let length = one_hot(cs, MAX_AMOUNT + 1, l.amount_len)?;
@@ -263,45 +297,56 @@ impl EmailCircuit {
         let (line, at) = window(cs, line, l.amount_len, rest)?;
         at.enforce_equal(&position(&length))?;
         let long = num(&bit(cs, l.long_form)?);
-        for (i, c) in LONG.iter().enumerate() {
+        for (i, c) in USDC.iter().enumerate() {
             zero_if(&long, &line[i] - constant(*c as u64))?;
         }
-        for (i, c) in SHORT.iter().enumerate() {
-            zero_if(&(Num::one() - &long), &line[i] - constant(*c as u64))?;
+        let skip = |line: &[Num], condition: &Num, from: usize, to: usize, len: usize| -> Vec<Num> {
+            (0..len).map(|i| &line[from + i] + condition * (&line[to + i] - &line[from + i])).collect()
+        };
+        let line = skip(&line, &long, 0, USDC.len(), FOR.len() + MAX_ADDRESS + 2);
+        for (i, c) in FOR.iter().enumerate() {
+            zero_if(&hold, &line[i] - constant(*c as u64))?;
         }
-        let field: Vec<Num> = (0..MAX_ADDRESS + 2)
-            .map(|i| &line[SHORT.len() + i] + &long * (&line[LONG.len() + i] - &line[SHORT.len() + i]))
-            .collect();
+        for (i, c) in TO.iter().enumerate() {
+            zero_if(&pays, &line[i] - constant(*c as u64))?;
+        }
+        let field = skip(&line, &hold, TO.len(), FOR.len(), MAX_ADDRESS + 2);
         let (packed, length) = address(cs, &self.config, &field, l.to_len, &l.to_normalized)?;
-        pick(&length, &field).enforce_equal(&constant(13))?;
-        pick(&length, &field[1..]).enforce_equal(&constant(10))?;
+        // The line ends after the address. In a deal a colon may follow instead.
+        let after = pick(&length, &field);
+        zero_if(&(&after - constant(13)), &after - constant(b':' as u64))?;
+        zero_if(&pays, &after - constant(13))?;
+        zero_if(&pays, pick(&length, &field[1..]) - constant(10))?;
         let code = identity::code_gadget(cs, &self.config, pepper, &packed)?;
-        identity::id_gadget(cs, &self.config, &code, &packed)?.enforce_equal(&public[0])
+        identity::id_gadget(cs, &self.config, &code, &packed)?.enforce_equal(&public[0])?;
+
+        // A payment's Message-ID is not shown: both sides are zero.
+        let (line, _) = window(cs, bytes, l.message_id, MESSAGE_ID.len() + MAX_MESSAGE_ID + 1)?;
+        for (i, c) in MESSAGE_ID.iter().enumerate() {
+            zero_if(&hold, &line[i] - constant(*c as u64))?;
+        }
+        let (text, length) = header_value(cs, &line[MESSAGE_ID.len()..], MAX_MESSAGE_ID, l.message_id_len, &hold)?;
+        zero_if(&pays, position(&length))?;
+        pack(&text).iter().zip(&public[3..]).try_for_each(|(a, b)| a.enforce_equal(b))
     }
 
     fn whole_subject(&self, cs: &Cs, bytes: &[Num], public: &[Num]) -> R<()> {
         let l = &self.layout;
         let (line, _) = window(cs, bytes, l.subject, SUBJECT.len() + MAX_SUBJECT + 2)?;
-        literal(&line, SUBJECT)?;
-        let line = &line[SUBJECT.len()..];
-        let length = one_hot(cs, MAX_SUBJECT + 1, l.subject_len)?;
-        let mut inside = Num::one();
-        let mut text = vec![];
-        for i in 0..MAX_SUBJECT {
-            inside -= &length[i];
-            let c = &inside * &line[i];
-            c.enforce_not_equal(&constant(13))?;
-            text.push(c);
+        let shown = num(&bit(cs, l.shown)?);
+        for (i, c) in SUBJECT.iter().enumerate() {
+            zero_if(&shown, &line[i] - constant(*c as u64))?;
         }
-        pick(&length, line).enforce_equal(&constant(13))?;
-        pick(&length, &line[1..]).enforce_equal(&constant(10))?;
+        let (text, length) = header_value(cs, &line[SUBJECT.len()..], MAX_SUBJECT, l.subject_len, &shown)?;
+        zero_if(&(Num::one() - &shown), position(&length))?;
         pack(&text).iter().zip(public).try_for_each(|(a, b)| a.enforce_equal(b))
     }
 }
 
 impl ConstraintSynthesizer<Fr> for EmailCircuit {
     /// Public inputs: hash state (two halves), blocks used, sender id, then
-    /// `Pay`: pepper commitment, recipient id, amount text. `Own`: subject (4).
+    /// `Pay`: pepper commitment, recipient id, amount text, 1 for a deal, and its
+    /// Message-ID (3). `Own`: subject (4), or zeros.
     fn generate_constraints(self, cs: ConstraintSystemRef<Fr>) -> R<()> {
         let public =
             self.public.iter().map(|x| Num::new_input(cs.clone(), || Ok(*x))).collect::<R<Vec<_>>>()?;

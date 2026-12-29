@@ -58,6 +58,17 @@ pub fn signed_at(tail: &[u8]) -> Option<u64> {
     Some(time)
 }
 
+/// Whether the email is in the conversation that the email named `id` started. A reply
+/// lists every email before it in its References header, which Gmail signs and which
+/// comes after everything that is hidden.
+pub fn answers(tail: &[u8], id: &[u8]) -> bool {
+    const NAME: &[u8] = b"\r\nreferences:";
+    let Some(start) = tail.windows(NAME.len()).position(|w| w == NAME) else { return false };
+    let line = &tail[start + NAME.len()..];
+    let end = line.windows(2).position(|w| w == b"\r\n").unwrap_or(line.len());
+    line[..end].split(|c| *c == b' ').any(|x| x.eq_ignore_ascii_case(id))
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;
@@ -93,6 +104,18 @@ mod tests {
         ] {
             assert!(withdrawal(text.as_bytes()).is_none(), "{text}");
         }
+    }
+
+    #[test]
+    fn replies_name_the_emails_before_them() {
+        let tail = b"xy\r\nreferences:<A@mail.gmail.com> <b@x>\r\nmime-version:1.0 <c@x>";
+        for id in [&b"<a@mail.gmail.com>"[..], b"<b@x>"] {
+            assert!(answers(tail, id));
+        }
+        for id in [&b"<c@x>"[..], b"a@mail.gmail.com", b"<b@x", b"<A@mail.gmail.com> <b@x>"] {
+            assert!(!answers(tail, id));
+        }
+        assert!(!answers(b"references:<b@x>\r\n", b"<b@x>"));
     }
 
     #[test]

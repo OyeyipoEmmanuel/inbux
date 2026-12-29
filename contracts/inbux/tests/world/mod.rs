@@ -3,7 +3,7 @@
 use ark_bls12_381::Fr;
 use ark_ff::PrimeField;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use inbux::{Account, Approval, Email, Inbux, InbuxClient, Proof, Setup, VerifyingKey};
+use inbux::{Account, Approval, Email, Inbux, InbuxClient, Proof, Setup, Stage, VerifyingKey};
 use inbux_prover::{
     circuit::{to_hex, Kind},
     identity, proving,
@@ -29,6 +29,7 @@ use std::{
 
 pub const NOW: u64 = 1_798_200_000;
 pub const DELAY: u64 = 7 * 24 * 60 * 60;
+pub const WEEK: u64 = DELAY;
 pub const USDC: i128 = 10_000_000;
 pub const MARIA: &str = "Maria Lopez <maria.lopez@gmail.com>";
 pub const JOANNE: &str = "joanne@gmail.com";
@@ -70,11 +71,19 @@ pub struct Sent {
 }
 
 pub fn send_at(kind: Kind, from: &str, subject: &str, time: u64) -> Sent {
+    send_in(kind, from, subject, time, &format!("<{time}@mail.gmail.com>"), "")
+}
+/// `references` lists the emails before this one in the conversation.
+pub fn send_in(kind: Kind, from: &str, subject: &str, time: u64, id: &str, references: &str) -> Sent {
     static CACHE: OnceLock<Mutex<HashMap<String, Sent>>> = OnceLock::new();
     let mut cache = CACHE.get_or_init(Default::default).lock().unwrap();
-    let name = format!("{kind:?}{from}{subject}{time}");
+    let name = format!("{kind:?}{from}{subject}{time}{id}{references}");
     cache.entry(name).or_insert_with(|| {
-        let signed = format!("to:pay@example.com\r\nsubject:{subject}\r\nmessage-id:<{time}@mail.gmail.com>\r\ndate:Fri, 25 Dec 2026 10:00:00 +0100\r\nfrom:{from}\r\nmime-version:1.0\r\ndkim-signature:v=1; a=rsa-sha256; c=relaxed/relaxed; d=gmail.com; s=20260707; t={time}; x={}; darn=example.com; h=to:subject:message-id:date:from:mime-version:from:to:cc:subject :date:message-id:reply-to; bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=; b=", time + 604_800).into_bytes();
+        let thread = match references.rsplit(' ').next() {
+            Some("") | None => String::new(),
+            Some(last) => format!("in-reply-to:{last}\r\nreferences:{references}\r\n"),
+        };
+        let signed = format!("to:pay@example.com\r\nsubject:{subject}\r\nmessage-id:{id}\r\ndate:Fri, 25 Dec 2026 10:00:00 +0100\r\nfrom:{from}\r\n{thread}mime-version:1.0\r\ndkim-signature:v=1; a=rsa-sha256; c=relaxed/relaxed; d=gmail.com; s=20260707; t={time}; x={}; darn=example.com; h=to:subject:message-id:date:from:in-reply-to:references:mime-version:from:to:cc:subject :date:message-id:reply-to; bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=; b=", time + 604_800).into_bytes();
         let secret = if kind == Kind::Pay { pepper() } else { code_of(&address_of(from)) };
         let prepared = prepare(kind, &signed, secret, &identity::poseidon()).unwrap_or_else(|e| panic!("{e}"));
         let public = prepared.circuit.public.iter().map(|x| unhex(&to_hex(x))).collect();
@@ -227,6 +236,30 @@ impl World {
     pub fn pay(&self, from: &str, amount: &str, to: &str) -> Option<u64> {
         let (email, to, amount, approval) = self.pay_parts(from, amount, to);
         self.c.pay(&email, &to, &amount, &approval)
+    }
+    /// The parts of a deal between Maria and Joanne, made by the email called `id`.
+    pub fn hold_parts(&self, amount: &str, id: &str, time: u64) -> (Email, Bytes, Bytes, Approval) {
+        let subject = format!("Hold ${amount} for {JOANNE}: logo");
+        let sent = send_in(Kind::Pay, MARIA, &subject, NOW, id, "");
+        let approved = [&self.digest(&sent)[..], &time.to_be_bytes()].concat();
+        let approval = self.approve(&passkey(MARIA), "hold", &approved);
+        (self.email(&sent), self.bytes(format!("${amount}").as_bytes()), self.bytes(id.to_lowercase().as_bytes()), approval)
+    }
+    pub fn hold(&self, amount: &str, id: &str) -> u64 {
+        let (email, amount, thread, approval) = self.hold_parts(amount, id, WEEK);
+        self.c.hold(&email, &self.id(JOANNE), &amount, &thread, &WEEK, &approval)
+    }
+    /// A reply that comes after the emails in `references`.
+    pub fn reply(&self, from: &str, references: &str) -> Email {
+        let time = self.e.ledger().timestamp();
+        self.email(&send_in(Kind::Own, from, &format!("Re: Hold for {JOANNE}: logo"), time, "<reply@mail.gmail.com>", references))
+    }
+    /// Someone's passkey approves a step of a deal.
+    pub fn step(&self, who: &str, name: &str, deal: u64) -> Approval {
+        self.approve(&passkey(who), name, &deal.to_be_bytes())
+    }
+    pub fn stage(&self, deal: u64) -> Stage {
+        self.c.deal(&deal).unwrap().stage
     }
     pub fn later(&self, seconds: u64) {
         self.e.ledger().with_mut(|l| l.timestamp += seconds);

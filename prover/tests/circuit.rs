@@ -50,7 +50,7 @@ fn reads_payments_however_they_are_written() {
 
 #[test]
 fn every_public_value_is_bound() {
-    for c in [build(Kind::Pay, MARIA, PAY), build(Kind::Own, MARIA, "open account 00ff")] {
+    for c in [build(Kind::Pay, MARIA, PAY), build(Kind::Pay, MARIA, HOLD), build(Kind::Own, MARIA, REPLY), build(Kind::Own, MARIA, "open account 00ff")] {
         assert!(holds(&c));
         for i in 0..c.public.len() {
             let mut bad = c.clone();
@@ -58,6 +58,56 @@ fn every_public_value_is_bound() {
             assert!(!holds(&bad), "public input {i}");
         }
     }
+}
+
+const HOLD: &str = "Hold $200 for Jo.Anne@gmail.com: logo, for the \"new\" shop <3";
+const REPLY: &str = "Re: Hold $200 for joanne@gmail.com: logo";
+
+#[test]
+fn a_deal_shows_which_email_it_is_and_a_payment_does_not() {
+    let zero = Fr::from(0u64);
+    let mut id = b"<caf+abc123@mail.gmail.com>".to_vec();
+    id.resize(93, 0);
+    for subject in [HOLD, "hold 200 USDC for joanne@gmail.com", "HOLD 200 for joanne@gmail.com:"] {
+        let c = build(Kind::Pay, MARIA, subject);
+        assert!(holds(&c), "{subject}");
+        assert_eq!(c.public[5], self::id("joanne@gmail.com"));
+        assert_eq!(c.public[7], Fr::from(1u64));
+        assert_eq!(c.public[8..], identity::pack(&id));
+        // It can neither pass as a payment nor hide or shorten its Message-ID.
+        let mut bad = c.clone();
+        bad.layout.hold = false;
+        bad.public[7] = zero;
+        assert!(!holds(&bad));
+        let mut bad = c.clone();
+        bad.layout.message_id_len -= 1;
+        id[26] = 0;
+        bad.public.splice(8.., identity::pack(&id));
+        assert!(!holds(&bad));
+        id[26] = b'>';
+    }
+    let mut c = build(Kind::Pay, MARIA, PAY);
+    assert_eq!(c.public[7..], [zero; 4]);
+    c.layout.hold = true;
+    c.public[7] = Fr::from(1u64);
+    assert!(!holds(&c));
+}
+
+#[test]
+fn a_reply_does_not_show_its_subject() {
+    let long = format!("Re: {HOLD}{}", "and more ".repeat(12));
+    for subject in [REPLY, &long] {
+        let c = build(Kind::Own, "joanne@gmail.com", subject);
+        assert!(holds(&c));
+        assert_eq!(c.public[3], identity::id(&c.config, c.secret, "joanne@gmail.com"));
+        assert_eq!(c.public[4..], [Fr::from(0u64); 4]);
+    }
+    // Hiding a subject cannot turn it into another one.
+    let mut c = build(Kind::Own, MARIA, REPLY);
+    let mut open = b"open account".to_vec();
+    open.resize(MAX_SUBJECT, 0);
+    c.public.splice(4.., identity::pack(&open));
+    assert!(!holds(&c));
 }
 
 #[test]
@@ -104,6 +154,12 @@ fn other_mail_is_refused_before_proving() {
         (MARIA, "Send 20 USDC to joanne@outlook.com"),
         (MARIA, "Lunch?"),
         (MARIA, "Send 20"),
+        (MARIA, REPLY),
+        (MARIA, "Hold 20 to joanne@gmail.com"),
+        (MARIA, "Send 20 for joanne@gmail.com"),
+        (MARIA, "Send 20 to joanne@gmail.com: lunch"),
+        (MARIA, "Hold 20 for joanne@gmail.com.evil.com: logo"),
+        (MARIA, "Hold 20 for joanne@gmail.com logo"),
     ] {
         assert!(prepare(Kind::Pay, &email(from, subject), Fr::from(1u64), &config).is_err(), "{subject}");
     }

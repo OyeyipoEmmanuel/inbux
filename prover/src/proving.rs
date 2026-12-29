@@ -35,7 +35,7 @@ fn point<T: CanonicalSerialize>(p: &T) -> Vec<u8> {
 /// Every email gives the same circuit, so the keys are made from an invented one.
 fn example(kind: Kind) -> EmailCircuit {
     let subject = if kind == Kind::Pay { "Send 1 USDC to b@gmail.com" } else { "open account" };
-    let signed = format!("to:x\r\nsubject:{subject}\r\nfrom:a@gmail.com\r\nx:{}", "-".repeat(128));
+    let signed = format!("to:x\r\nsubject:{subject}\r\nmessage-id:<1>\r\nfrom:a@gmail.com\r\nx:{}", "-".repeat(128));
     match prepare(kind, signed.as_bytes(), Fr::from(1u64), &identity::poseidon()) {
         Ok(p) => p.circuit,
         Err(e) => unreachable!("the example is valid: {e}"),

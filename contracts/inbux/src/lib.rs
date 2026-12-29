@@ -41,16 +41,24 @@ pub enum Error {
     TooEarly = 17,
     BadDestination = 18,
     BadSetup = 19,
+    NoDeal = 20,
+    /// The email is not a reply to the one that made the deal.
+    WrongThread = 21,
+    WrongSender = 22,
+    /// The deal is past that point, or not there yet.
+    WrongStage = 23,
+    BadDeadline = 24,
 }
 
 const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
+const LONGEST_DEAL: u64 = 90 * DAY;
 const LEDGERS_PER_DAY: u32 = 17_280;
 const RENEW_BELOW: u32 = 30 * LEDGERS_PER_DAY;
 const RENEW_TO: u32 = 150 * LEDGERS_PER_DAY;
 
 /// A signed email. Its first `blocks` 64-byte blocks are hidden and hash to `state`.
-/// `tail` is the rest of the signed header, which holds no names.
+/// `tail` is the rest of the signed header, which holds no names of people.
 #[contracttype]
 #[derive(Clone)]
 pub struct Email {
@@ -76,7 +84,8 @@ pub struct Setup {
     pub pepper: BytesN<32>,
     /// SHA-256 of the website's domain. Passkeys of other sites are refused.
     pub site: BytesN<32>,
-    /// Seconds before a new Gmail key or a recovered account starts working.
+    /// Seconds before a new Gmail key or a recovered account starts working, and for
+    /// the payer of a deal to object to what was delivered.
     pub delay: u64,
     pub pay_key: VerifyingKey,
     pub own_key: VerifyingKey,
@@ -103,6 +112,33 @@ pub struct Gift {
     pub to: BytesN<32>,
     pub amount: i128,
 }
+/// Money held until the work is delivered. The email that made the deal starts a
+/// conversation, and only a reply in that conversation can deliver.
+#[contracttype]
+#[derive(Clone)]
+pub struct Deal {
+    /// Who pays.
+    pub from: BytesN<32>,
+    /// Who does the work.
+    pub to: BytesN<32>,
+    pub amount: i128,
+    /// Message-ID of the email that made it, in lower case.
+    pub thread: Bytes,
+    pub stage: Stage,
+    /// While working, the deadline. Once delivered, when the money is paid by itself.
+    pub until: u64,
+}
+#[contracttype]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Stage {
+    Working = 0,
+    Delivered = 1,
+    /// The payer objected in time. Nothing moves until one of the two gives in.
+    Disputed = 2,
+    Paid = 3,
+    Returned = 4,
+}
 #[contracttype]
 #[derive(Clone)]
 pub struct GmailKey {
@@ -119,6 +155,8 @@ enum Key {
     Recovery(BytesN<32>),
     Used(BytesN<32>),
     Gift(u64),
+    Deals,
+    Deal(u64),
 }
 
 #[contractevent]
@@ -154,6 +192,14 @@ pub struct GiftClosed {
     pub gift: u64,
     /// Who got the money: the recipient, or the sender who took it back.
     pub account: BytesN<32>,
+}
+#[contractevent]
+pub struct DealChanged {
+    #[topic]
+    pub deal: u64,
+    pub stage: Stage,
+    pub amount: i128,
+    pub until: u64,
 }
 #[contractevent]
 pub struct RecoveryChanged {
@@ -223,7 +269,9 @@ impl Inbux {
     ) -> Result<Option<u64>, Error> {
         let setup = setup(&e);
         let text = one_field(&e, &amount, 12)?;
-        let digest = read(&e, &email, &setup.pay_key, vec![&e, setup.pepper, to.clone(), text], HOUR)?;
+        let zero = BytesN::from_array(&e, &[0; 32]);
+        let public = vec![&e, setup.pepper, to.clone(), text, zero.clone(), zero.clone(), zero.clone(), zero];
+        let digest = read(&e, &email, &setup.pay_key, public, HOUR)?;
         let amount = with_bytes(&amount, subject::amount).ok_or(Error::BadAmount)?;
         spend(&e, &email.from, amount, &action(&e, b"pay", &digest.to_array()), &approval)?;
 
@@ -277,6 +325,116 @@ impl Inbux {
         save_account(&e, &from, &account);
         GiftClosed { gift, account: from }.publish(&e);
         Ok(())
+    }
+
+    /// Starts a deal, as the email says: the money leaves the sender's account and is held
+    /// for `time` seconds. `thread` is the email's Message-ID in lower case. The passkey
+    /// approves the email and the time. Returns the deal's number.
+    pub fn hold(
+        e: Env,
+        email: Email,
+        to: BytesN<32>,
+        amount: Bytes,
+        thread: Bytes,
+        time: u64,
+        approval: Approval,
+    ) -> Result<u64, Error> {
+        if time == 0 || time > LONGEST_DEAL {
+            return Err(Error::BadDeadline);
+        }
+        // "<", something long enough to be unique, ">".
+        if thread.len() < 20 {
+            return Err(Error::WrongThread);
+        }
+        let setup = setup(&e);
+        let text = one_field(&e, &amount, 12)?;
+        let mut one = [0; 32];
+        one[31] = 1;
+        let mut public = vec![&e, setup.pepper, to.clone(), text, BytesN::from_array(&e, &one)];
+        public.append(&fields(&e, &thread, 3)?);
+        let digest = read(&e, &email, &setup.pay_key, public, HOUR)?;
+        let amount = with_bytes(&amount, subject::amount).ok_or(Error::BadAmount)?;
+        let mut action = action(&e, b"hold", &digest.to_array());
+        action.extend_from_array(&time.to_be_bytes());
+        spend(&e, &email.from, amount, &action, &approval)?;
+
+        let number = e.storage().instance().get(&Key::Deals).unwrap_or(0u64) + 1;
+        e.storage().instance().set(&Key::Deals, &number);
+        let until = e.ledger().timestamp() + time;
+        let mut deal = Deal { from: email.from, to, amount, thread, stage: Stage::Working, until };
+        change(&e, number, &mut deal, Stage::Working, until);
+        Ok(number)
+    }
+
+    /// The worker's reply says the work is done. Only an email from them, signed by Gmail,
+    /// that answers the one that made the deal can do this. The payer then has as long as
+    /// a recovery takes to object; after that the money is paid by itself.
+    pub fn deliver(e: Env, email: Email, deal: u64) -> Result<(), Error> {
+        let number = deal;
+        let mut deal = open_deal(&e, number)?;
+        let now = e.ledger().timestamp();
+        if deal.stage != Stage::Working || now > deal.until {
+            return Err(Error::WrongStage);
+        }
+        if email.from != deal.to {
+            return Err(Error::WrongSender);
+        }
+        // Or there would be nowhere to pay.
+        account(&e, &deal.to)?;
+        let mut thread = [0; 3 * 31];
+        let thread = &mut thread[..deal.thread.len() as usize];
+        deal.thread.copy_into_slice(thread);
+        if with_bytes(&email.tail, |tail| Some(subject::answers(tail, thread))) != Some(true) {
+            return Err(Error::WrongThread);
+        }
+        // The proof leaves the subject out, because it names the worker.
+        read_own(&e, &email, &Bytes::new(&e), 7 * DAY)?;
+        change(&e, number, &mut deal, Stage::Delivered, now + setup(&e).delay);
+        Ok(())
+    }
+
+    /// The payer pays, at any point.
+    pub fn release(e: Env, deal: u64, approval: Approval) -> Result<(), Error> {
+        let number = deal;
+        let deal = open_deal(&e, number)?;
+        agree(&e, &deal.from, b"release", number, &approval)?;
+        finish_deal(&e, number, deal, Stage::Paid)
+    }
+
+    /// The payer is not happy with what was delivered. The money stays where it is until
+    /// they pay or the worker gives it back.
+    pub fn object(e: Env, deal: u64, approval: Approval) -> Result<(), Error> {
+        let number = deal;
+        let mut deal = open_deal(&e, number)?;
+        if deal.stage != Stage::Delivered || e.ledger().timestamp() >= deal.until {
+            return Err(Error::WrongStage);
+        }
+        agree(&e, &deal.from, b"object", number, &approval)?;
+        change(&e, number, &mut deal, Stage::Disputed, 0);
+        Ok(())
+    }
+
+    /// The worker gives the money back, at any point.
+    pub fn refund(e: Env, deal: u64, approval: Approval) -> Result<(), Error> {
+        let number = deal;
+        let deal = open_deal(&e, number)?;
+        agree(&e, &deal.to, b"refund", number, &approval)?;
+        finish_deal(&e, number, deal, Stage::Returned)
+    }
+
+    /// Does what time has decided: a missed deadline returns the money, and a delivery
+    /// nobody objected to is paid. Anyone can send this.
+    pub fn settle(e: Env, deal: u64) -> Result<(), Error> {
+        let number = deal;
+        let deal = open_deal(&e, number)?;
+        let now = e.ledger().timestamp();
+        let stage = match deal.stage {
+            Stage::Working if now > deal.until => Stage::Returned,
+            Stage::Delivered if now >= deal.until => Stage::Paid,
+            Stage::Disputed => return Err(Error::WrongStage),
+            _ => return Err(Error::TooEarly),
+        };
+        finish_deal(&e, number, deal, stage)
     }
 
     /// For a lost passkey. The subject is "recover account <code>". The new passkey
@@ -334,6 +492,9 @@ impl Inbux {
     }
     pub fn gift(e: Env, number: u64) -> Option<Gift> {
         e.storage().persistent().get(&Key::Gift(number))
+    }
+    pub fn deal(e: Env, number: u64) -> Option<Deal> {
+        e.storage().persistent().get(&Key::Deal(number))
     }
     pub fn gmail_key(e: Env, key: BytesN<32>) -> Option<GmailKey> {
         e.storage().persistent().get(&Key::Gmail(key))
@@ -401,6 +562,31 @@ fn close_recovery(e: &Env, id: &BytesN<32>) -> Result<Recovery, Error> {
     take(e, &Key::Recovery(id.clone())).ok_or(Error::NoRecovery)
 }
 
+fn open_deal(e: &Env, number: u64) -> Result<Deal, Error> {
+    let deal: Deal = e.storage().persistent().get(&Key::Deal(number)).ok_or(Error::NoDeal)?;
+    match deal.stage {
+        Stage::Paid | Stage::Returned => Err(Error::WrongStage),
+        _ => Ok(deal),
+    }
+}
+fn change(e: &Env, number: u64, deal: &mut Deal, stage: Stage, until: u64) {
+    deal.stage = stage;
+    deal.until = until;
+    save(e, &Key::Deal(number), deal);
+    DealChanged { deal: number, stage, amount: deal.amount, until }.publish(e);
+}
+/// Pays the held money to one of the two, once. The deal stays readable.
+fn finish_deal(e: &Env, number: u64, mut deal: Deal, stage: Stage) -> Result<(), Error> {
+    let owner = if stage == Stage::Paid { deal.to.clone() } else { deal.from.clone() };
+    change(e, number, &mut deal, stage, 0);
+    credit(e, &owner, deal.amount)
+}
+/// The passkey of `id` must approve this step of this deal.
+fn agree(e: &Env, id: &BytesN<32>, name: &[u8], deal: u64, approval: &Approval) -> Result<(), Error> {
+    let action = action(e, name, &deal.to_be_bytes());
+    passkey::check(e, &account(e, id)?.passkey, &setup(e).site, &action, approval)
+}
+
 fn add_gmail_key(e: &Env, modulus: BytesN<256>, active_at: u64) -> Result<(), Error> {
     if !rsa::is_modulus(&modulus.to_array()) {
         return Err(Error::BadSetup);
@@ -434,17 +620,22 @@ fn one_field(e: &Env, text: &Bytes, longest: u32) -> Result<BytesN<32>, Error> {
     Ok(BytesN::from_array(e, &out))
 }
 
-/// Checks an email whose whole subject is public.
-fn read_own(e: &Env, email: &Email, subject: &Bytes, valid_for: u64) -> Result<BytesN<32>, Error> {
-    if subject.len() > 4 * 31 {
+/// Longer text as the proof packs it, in `count` numbers.
+fn fields(e: &Env, text: &Bytes, count: u32) -> Result<Vec<BytesN<32>>, Error> {
+    if text.len() > count * 31 {
         return Err(Error::BadSubject);
     }
-    let mut public = vec![e];
-    for i in 0..4 {
-        let part = subject.slice((31 * i).min(subject.len())..(31 * (i + 1)).min(subject.len()));
-        public.push_back(one_field(e, &part, 31)?);
+    let mut out = vec![e];
+    for i in 0..count {
+        let part = text.slice((31 * i).min(text.len())..(31 * (i + 1)).min(text.len()));
+        out.push_back(one_field(e, &part, 31)?);
     }
-    read(e, email, &setup(e).own_key, public, valid_for)
+    Ok(out)
+}
+
+/// Checks an email whose whole subject is public, or empty if the proof leaves it out.
+fn read_own(e: &Env, email: &Email, subject: &Bytes, valid_for: u64) -> Result<BytesN<32>, Error> {
+    read(e, email, &setup(e).own_key, fields(e, subject, 4)?, valid_for)
 }
 
 /// Checks Gmail's signature and the proof about the hidden part, then spends the email.

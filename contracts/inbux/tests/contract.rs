@@ -1,7 +1,7 @@
 mod world;
-use inbux::Error;
+use inbux::{Error, Stage};
 use inbux_prover::circuit::Kind;
-use soroban_sdk::{testutils::Address as _, Address, BytesN};
+use soroban_sdk::{testutils::{Address as _, Ledger}, Address, BytesN};
 use world::*;
 
 /// The call must fail with this error, or with any error the network itself raises.
@@ -279,6 +279,161 @@ fn withdrawals_go_only_where_the_email_says() {
     assert_eq!(w.balance(MARIA), 50 * USDC);
 }
 
+const DEAL: &str = "<CAF+deal-1@mail.gmail.com>";
+const OTHER: &str = "<CAF+deal-2@mail.gmail.com>";
+const OURS: &str = "<notice-from-inbux@gmail.com>";
+
+#[test]
+fn joanne_is_paid_for_work_she_delivered_by_reply() {
+    let w = World::new();
+    w.open_with(MARIA, 200);
+    let deal = w.hold("150", DEAL);
+    assert_eq!((w.balance(MARIA), w.balance(JOANNE), w.stage(deal)), (50 * USDC, 0, Stage::Working));
+
+    // Her reply needs an account to pay to. It may answer our notice about Maria's email.
+    let reply = w.reply(JOANNE, &format!("{DEAL} {OURS}"));
+    refused!(w.c.try_deliver(&reply, &deal), NoAccount);
+    w.open(JOANNE);
+    w.c.deliver(&reply, &deal);
+    assert_eq!(w.stage(deal), Stage::Delivered);
+
+    refused!(w.c.try_release(&deal, &w.step(JOANNE, "release", deal)));
+    refused!(w.c.try_release(&deal, &w.step(MARIA, "object", deal)), WrongApproval);
+    refused!(w.c.try_release(&deal, &w.step(MARIA, "release", deal + 1)), WrongApproval);
+    w.c.release(&deal, &w.step(MARIA, "release", deal));
+    assert_eq!((w.balance(MARIA), w.balance(JOANNE), w.stage(deal)), (50 * USDC, 150 * USDC, Stage::Paid));
+
+    // It is over: nothing pays twice.
+    refused!(w.c.try_release(&deal, &w.step(MARIA, "release", deal)), WrongStage);
+    refused!(w.c.try_refund(&deal, &w.step(JOANNE, "refund", deal)), WrongStage);
+    refused!(w.c.try_deliver(&w.reply(JOANNE, DEAL), &deal), WrongStage);
+    w.later(10 * DELAY);
+    refused!(w.c.try_settle(&deal), WrongStage);
+    refused!(w.c.try_settle(&99), NoDeal);
+    assert_eq!(w.token.balance(&w.c.address), 200 * USDC);
+}
+
+#[test]
+fn only_her_reply_to_that_very_email_delivers() {
+    let w = World::new();
+    w.open_with(MARIA, 200);
+    w.open(JOANNE);
+    w.open(THIEF);
+    let (first, second) = (w.hold("100", DEAL), w.hold("50", OTHER));
+
+    // Real emails, really signed: from someone else, in another conversation, in none.
+    refused!(w.c.try_deliver(&w.reply(THIEF, DEAL), &first), WrongSender);
+    refused!(w.c.try_deliver(&w.reply(MARIA, DEAL), &first), WrongSender);
+    refused!(w.c.try_deliver(&w.reply(JOANNE, OTHER), &first), WrongThread);
+    refused!(w.c.try_deliver(&w.reply(JOANNE, ""), &first), WrongThread);
+    refused!(w.c.try_deliver(&w.reply(JOANNE, &format!("x{DEAL}")), &first), WrongThread);
+    // Emails changed on the way.
+    let mut bad = w.reply(THIEF, DEAL);
+    bad.from = w.id(JOANNE);
+    refused!(w.c.try_deliver(&bad, &first), BadProof);
+    let other = w.reply(JOANNE, OTHER);
+    let mut bad = other.clone();
+    bad.tail = w.reply(JOANNE, DEAL).tail;
+    refused!(w.c.try_deliver(&bad, &first), BadEmail);
+
+    // One reply counts once, for one deal.
+    w.c.deliver(&other, &second);
+    assert_eq!((w.stage(first), w.stage(second)), (Stage::Working, Stage::Delivered));
+    refused!(w.c.try_deliver(&other, &second), WrongStage);
+}
+
+#[test]
+fn nobody_can_change_a_deal() {
+    let w = World::new();
+    w.open_with(MARIA, 200);
+    w.open(THIEF);
+    let to = w.id(JOANNE);
+    let (email, amount, thread, approval) = w.hold_parts("100", DEAL, WEEK);
+    let other = w.bytes(OTHER.to_lowercase().as_bytes());
+
+    refused!(w.c.try_hold(&email, &w.id(THIEF), &amount, &thread, &WEEK, &approval), BadProof);
+    refused!(w.c.try_hold(&email, &to, &w.bytes(b"$1"), &thread, &WEEK, &approval), BadProof);
+    refused!(w.c.try_hold(&email, &to, &amount, &other, &WEEK, &approval), BadProof);
+    refused!(w.c.try_hold(&email, &to, &amount, &w.bytes(b"<"), &WEEK, &approval), WrongThread);
+    refused!(w.c.try_hold(&email, &to, &amount, &w.bytes(&[b'x'; 94]), &WEEK, &approval), BadSubject);
+    // The deadline is part of what the passkey approved.
+    refused!(w.c.try_hold(&email, &to, &amount, &thread, &(2 * WEEK), &approval), WrongApproval);
+    for time in [0, 90 * 24 * 60 * 60 + 1, u64::MAX] {
+        refused!(w.c.try_hold(&email, &to, &amount, &thread, &time, &approval), BadDeadline);
+    }
+    // A deal is not a payment, and a payment is not a deal.
+    let pays = w.approve(&passkey(MARIA), "pay", &w.digest(&send_in(Kind::Pay, MARIA, "Hold $100 for joanne@gmail.com: logo", NOW, DEAL, "")));
+    refused!(w.c.try_pay(&email, &to, &amount, &pays), BadProof);
+    let pay = w.pay_parts(MARIA, "20", JOANNE);
+    let its = w.bytes(format!("<{NOW}@mail.gmail.com>").as_bytes());
+    refused!(w.c.try_hold(&pay.0, &to, &pay.2, &its, &WEEK, &pay.3), BadProof);
+
+    w.c.hold(&email, &to, &amount, &thread, &WEEK, &approval);
+    refused!(w.c.try_hold(&email, &to, &amount, &thread, &WEEK, &approval), EmailUsed);
+    let (email, amount, thread, approval) = w.hold_parts("101", OTHER, WEEK);
+    refused!(w.c.try_hold(&email, &to, &amount, &thread, &WEEK, &approval), NotEnoughMoney);
+    assert_eq!(w.balance(MARIA), 100 * USDC);
+}
+
+#[test]
+fn a_missed_deadline_returns_the_money() {
+    let w = World::new();
+    w.open_with(MARIA, 200);
+    w.open(JOANNE);
+    let deal = w.hold("150", DEAL);
+    w.later(WEEK);
+    refused!(w.c.try_settle(&deal), TooEarly);
+    w.later(1);
+    refused!(w.c.try_deliver(&w.reply(JOANNE, DEAL), &deal), WrongStage);
+    w.c.settle(&deal);
+    assert_eq!((w.balance(MARIA), w.balance(JOANNE), w.stage(deal)), (200 * USDC, 0, Stage::Returned));
+    refused!(w.c.try_settle(&deal), WrongStage);
+}
+
+#[test]
+fn silence_pays_the_worker() {
+    let w = World::new();
+    w.open_with(MARIA, 200);
+    w.open(JOANNE);
+    let deal = w.hold("150", DEAL);
+    refused!(w.c.try_object(&deal, &w.step(MARIA, "object", deal)), WrongStage);
+    w.later(WEEK);
+    w.c.deliver(&w.reply(JOANNE, DEAL), &deal);
+    w.later(DELAY - 1);
+    refused!(w.c.try_settle(&deal), TooEarly);
+    w.later(1);
+    refused!(w.c.try_object(&deal, &w.step(MARIA, "object", deal)), WrongStage);
+    w.c.settle(&deal);
+    assert_eq!((w.balance(JOANNE), w.stage(deal)), (150 * USDC, Stage::Paid));
+}
+
+#[test]
+fn an_objection_holds_the_money_until_one_gives_in() {
+    let w = World::new();
+    w.open_with(MARIA, 200);
+    w.open(JOANNE);
+    for (id, who, step, owner) in [(DEAL, JOANNE, "refund", MARIA), (OTHER, MARIA, "release", JOANNE)] {
+        let before = w.balance(owner);
+        let deal = w.hold("50", id);
+        w.c.deliver(&w.reply(JOANNE, id), &deal);
+        refused!(w.c.try_object(&deal, &w.step(JOANNE, "object", deal)));
+        w.c.object(&deal, &w.step(MARIA, "object", deal));
+        w.later(100 * DELAY);
+        refused!(w.c.try_settle(&deal), WrongStage);
+        // Another reply cannot start the clock again.
+        refused!(w.c.try_deliver(&w.reply(JOANNE, id), &deal), WrongStage);
+        // Each can only give up their own claim.
+        refused!(w.c.try_refund(&deal, &w.step(MARIA, "refund", deal)));
+        refused!(w.c.try_release(&deal, &w.step(JOANNE, "release", deal)));
+        let approval = w.step(who, step, deal);
+        if who == JOANNE { w.c.refund(&deal, &approval) } else { w.c.release(&deal, &approval) }
+        let gained = if owner == MARIA { 0 } else { 50 * USDC };
+        assert_eq!(w.balance(owner), before + gained);
+        w.e.ledger().with_mut(|l| l.timestamp = NOW);
+    }
+    assert_eq!(w.balance(MARIA) + w.balance(JOANNE), w.token.balance(&w.c.address));
+}
+
 /// Runs the built contract, as the network would. Build it first and set INBUX_WASM.
 #[test]
 fn cost_of_a_payment() {
@@ -295,4 +450,10 @@ fn cost_of_a_payment() {
     println!("pay: {} instructions, {} bytes", budget.cpu_instruction_cost(), budget.memory_bytes_cost());
     assert!(budget.cpu_instruction_cost() < 200_000_000);
     assert_eq!(w.balance(JOANNE), 20 * USDC);
+    let deal = w.hold("20", DEAL);
+    println!("hold: {} instructions", w.e.cost_estimate().budget().cpu_instruction_cost());
+    w.c.deliver(&w.reply(JOANNE, DEAL), &deal);
+    println!("deliver: {} instructions", w.e.cost_estimate().budget().cpu_instruction_cost());
+    w.c.release(&deal, &w.step(MARIA, "release", deal));
+    assert_eq!(w.balance(JOANNE), 40 * USDC);
 }
