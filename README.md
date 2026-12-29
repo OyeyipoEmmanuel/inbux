@@ -6,6 +6,8 @@
 
 ![The Inbux home page: an email that reads "Send $20 to joanne@gmail.com" and its receipt](docs/home.png)
 
+**Not sure they will do the work? Make a deal.** Maria emails `Hold $200 for joanne@gmail.com: logo`. The money is locked on Stellar. Joanne delivers by replying to that email with the word Done, and Maria pays with one fingerprint. No escrow company, and no contract to sign.
+
 A Soroban contract holds the money and checks two things itself before any of it moves:
 
 1. **Gmail's own signature** on the email (DKIM, RSA-2048). Nobody can change a word of it.
@@ -18,6 +20,7 @@ A zero-knowledge proof keeps both email addresses off the chain. Our server can 
 1. Open [practice mode](https://useinbux.vercel.app/practice) and press **Open a practice account**. Save the passkey, then press **Send** in the mailbox. You get $50.
 2. Send $20 to any Gmail address. Approve it with your passkey.
 3. Press **See the receipt**, then **Try to cheat**. We change your payment and really send it to Stellar. The contract refuses it, with a link to prove it.
+4. Back in your account, choose **Pay when it's done** and make a deal. The practice mailbox lets you answer as Joanne, too. On the deal's page, try to deliver with a stranger's reply, or with Joanne's reply to another email.
 
 Making the private proof takes about 20 seconds on our small server. Once you approve, a payment usually settles in about 5 seconds.
 
@@ -29,8 +32,8 @@ Making the private proof takes about 20 seconds on our small server. Once you ap
 
 | What | Where |
 |---|---|
-| Contract for real Gmail | [`CDFONZBZHSPDRDWXQIE2ZFC7JTVQIBFQUHEEJEAEKI35BBY4LN57TZLA`](https://stellar.expert/explorer/testnet/contract/CDFONZBZHSPDRDWXQIE2ZFC7JTVQIBFQUHEEJEAEKI35BBY4LN57TZLA) |
-| Contract for practice mode (same code, accepts only our stand-in's signature) | [`CCCZ4LRVBSMX65G3AMZUBP7TVQ5X2EN72OKZRHSNZVAVHCUF4GVO43HE`](https://stellar.expert/explorer/testnet/contract/CCCZ4LRVBSMX65G3AMZUBP7TVQ5X2EN72OKZRHSNZVAVHCUF4GVO43HE) |
+| Contract for real Gmail | [`CCSVYJCS4GACKMIN4ZTQ3IIB6WW6XKKUQHEPF6XASJCJIT52LL6SORPV`](https://stellar.expert/explorer/testnet/contract/CCSVYJCS4GACKMIN4ZTQ3IIB6WW6XKKUQHEPF6XASJCJIT52LL6SORPV) |
+| Contract for practice mode (same code, accepts only our stand-in's signature) | [`CAALBJWFJAZBRBYHOFDOOKACKCUDNNLCTUQRPVRDZF6WXNP5T75KDKK2`](https://stellar.expert/explorer/testnet/contract/CAALBJWFJAZBRBYHOFDOOKACKCUDNNLCTUQRPVRDZF6WXNP5T75KDKK2) |
 | An account opened by a **real Gmail message** | [`3d247cfa…1b940`](https://stellar.expert/explorer/testnet/tx/3d247cface7df361d687f523da81277ea38c5c5f239bebfb1fe9f736fd41b940) |
 | $20 paid by a **real Gmail message** and a real passkey | [`eb7b3d12…08e26`](https://stellar.expert/explorer/testnet/tx/eb7b3d123a284a9faea791864ab6a8dcf0ea8a813b1a1d806dded99c92908e26) |
 | Refused: $20 changed to $2,000 | [`333bbbfa…e0892`](https://stellar.expert/explorer/testnet/tx/333bbbfa64380040c44a7e1e2572cd972a9ca38cd248a2f6f4f92e6344ae0892) |
@@ -62,7 +65,7 @@ If Stellar resets its test network, delete `deployments/localhost` (with Docker:
 
 | Command | What it checks |
 |---|---|
-| `cargo test --release` | The contract and the proofs: forged amounts, wrong passkeys, replays, late emails, recovery |
+| `cargo test --release` | The contract and the proofs: forged amounts, wrong passkeys, replays, late emails, recovery, and every way we found to cheat in a deal |
 | `npm --prefix app test` | Email reading, sign-in, and hostile requests to the server |
 | `cd app && npm ci && npm run website-flow` | The whole website in a real Chrome with a virtual fingerprint reader. Needs the site running and Chrome installed |
 
@@ -98,13 +101,30 @@ sequenceDiagram
 
 **Lost your phone?** Make a new passkey and send one email. It takes over after 7 days, and the old passkey can cancel it until then.
 
-**If we disappear.** [`npm run rescue`](app/scripts/rescue.ts) moves your money to any Stellar wallet with your Gmail and your recovery code, and none of our servers. For an account on the live site, take a fresh copy of this repository, put the four files from [the keys release](https://github.com/OyeyipoEmmanuel/inbux/releases/tag/key) in `keys/`, and run `npm start` once to build everything. For an account on your own copy, use the keys it already has and set `INBUX_DEPLOYMENT=deployments/localhost/gmail.json`.
+**If we disappear.** [`npm run rescue`](app/scripts/rescue.ts) moves your money to any Stellar wallet with your Gmail and your recovery code, and none of our servers. For an account on the live site, take a fresh copy of this repository, put the four files from [the keys release](https://github.com/OyeyipoEmmanuel/inbux/releases/tag/keys-2) in `keys/2/`, and run `npm start` once to build everything. For an account on your own copy, use the keys it already has and set `INBUX_DEPLOYMENT=deployments/localhost/gmail.json`.
 
 ### Why Stellar
 
 - The contract can check an RSA signature, a BLS12-381 proof and a passkey **in one ordinary transaction**. The last two use Stellar's built-in BLS12-381 and secp256r1 functions; the RSA check is our own code.
 - Fees are small enough for us to pay them. A payment uses about 0.09 XLM of resources on testnet, at most.
 - Dollars already live there. The contract works with any 7-decimal Stellar asset, and can pay out to any Stellar address.
+
+## How a deal works
+
+| What happens | What the contract does |
+|---|---|
+| Maria's email and passkey | Locks the money for Joanne until a deadline Maria picks (90 days at most) |
+| Nothing arrives by the deadline | The money goes back to Maria |
+| Joanne replies in time | Maria has 7 days to look (2 minutes in practice mode) |
+| Maria approves | Joanne is paid at once |
+| Maria says nothing | Joanne is paid after those 7 days |
+| Maria objects | The money stays locked until she pays or Joanne gives it back |
+
+When time runs out, anyone may ask the contract to carry on. Our server does it, but nobody depends on us for it.
+
+**How a reply counts as a delivery.** Gmail also signs the list of earlier emails that a reply belongs to. The contract keeps the id of the email that made the deal, and looks for exactly that id in the signed list. A proof shows that the hidden sender is the person the money is held for. So a stranger's reply is refused, and so is Joanne's own reply to any other email.
+
+**What it cannot know.** The contract sees that a reply came, not what it says or whether the work is good. Our server checks the word Done, and that the text is what Gmail signed. Maria's 7 days are there for the rest.
 
 ## How people cash out
 
@@ -121,7 +141,7 @@ Before that: an audit, a public ceremony for the proving keys, and an agreement 
 
 | Folder | What | Language |
 |---|---|---|
-| [contracts/inbux](contracts/inbux/src) | The contract: accounts, payments, gifts, recovery, and the RSA, proof and passkey checks | Rust, `no_std` |
+| [contracts/inbux](contracts/inbux/src) | The contract: accounts, payments, deals, gifts, recovery, and the RSA, proof and passkey checks | Rust, `no_std` |
 | [prover](prover/src) | The circuit that hides the addresses, and the process that makes proofs | Rust, arkworks |
 | [app/src](app/src) | Reads email, checks DKIM, sends transactions, serves the website | TypeScript on Node, no build step |
 | [app/web](app/web) | The website | TypeScript, no framework |
@@ -130,7 +150,7 @@ Before that: an audit, a public ceremony for the proving keys, and an agreement 
 `contracts/inbux.wasm` is the exact file that runs on Stellar. Its SHA-256 is the one the explorer shows for both contracts:
 
 ```
-7eb49cf228511f4398124bf6c2aae047e057d4631187e8bc12f6269d47a122fd
+baafafa7024843b8ba86251762e72544ee1d5c91335cfe2245c5cb77735ef481
 ```
 
 You can build it yourself with `stellar contract build` (Stellar CLI 30.0.1, Rust 1.100.1). Your file will have another SHA-256, because Rust writes the path of its own folder into it.
@@ -143,12 +163,15 @@ You can build it yourself with `stellar contract build` (Stellar CLI 30.0.1, Rus
 - **Our server knows who is who.** It reads the emails sent to it, and holds the secret that turns addresses into ids. If that leaked, privacy would be lost, but not money.
 - **Visits are counted** with Vercel Web Analytics. It sets no cookies, and we remove payment ids from the addresses it sees.
 - **Amounts are public**, and so are payments between the same two ids.
+- **Nobody judges a deal.** If two people never agree, the money stays locked. We chose that over a judge who could be bribed, or us.
+- **A deal shows its email's id on the chain**, a random code that only the people in that conversation can recognise. What the deal is for stays off the chain.
+- **The rescue tool does not cover deals yet.** Deadlines still work without us, but paying early or objecting needs our website.
 - **You trust our website to show what you approve**, as with any web wallet.
 - **Someone who controls your Gmail can start a recovery.** You have 7 days to cancel it with your passkey, and we email you a warning.
 
 ## Built on
 
-[ZK Email](https://github.com/zkemail) showed that DKIM signatures can control money on a blockchain, and its [Email Wallet](https://docs.zk.email/email-wallet/) did it on Ethereum first. Inbux shares that idea and none of its code. What is different here: the contract on Stellar checks Gmail's signature directly instead of inside the proof, every payment also needs a passkey, and a rescue tool works without us.
+[ZK Email](https://github.com/zkemail) showed that DKIM signatures can control money on a blockchain, and its [Email Wallet](https://docs.zk.email/email-wallet/) did it on Ethereum first. Inbux shares that idea and none of its code. What is different here: the contract on Stellar checks Gmail's signature directly instead of inside the proof, every payment also needs a passkey, a reply in the same conversation can complete a deal, and a rescue tool works without us.
 
 Also: [arkworks](https://github.com/arkworks-rs), [Soroban SDK](https://github.com/stellar/rs-soroban-sdk), [stellar-sdk](https://github.com/stellar/js-stellar-sdk), [ImapFlow](https://github.com/postalsys/imapflow), [Nodemailer](https://github.com/nodemailer/nodemailer), [GSAP](https://gsap.com), and the fingerprint icon from [Lucide](https://lucide.dev).
 
