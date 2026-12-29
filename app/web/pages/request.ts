@@ -96,7 +96,7 @@ export const request: Page = ({ config, page, id }) => {
         action("Approve with my passkey", "Waiting for you…", async () => {
           // Fresh, because the approval's time limit starts at the server's clock.
           r = await get(`/requests/${id}`);
-          const time = due.seconds();
+          const time = r.kind === "hold" ? due.seconds() : 0;
           const approval = await approve(r, r.kind, r.kind === "hold" ? held(r.digest, time) : fromHex(r.digest));
           setTimeout(look, 300);
           await post(`/requests/${id}/approve`, { ...approval, time });

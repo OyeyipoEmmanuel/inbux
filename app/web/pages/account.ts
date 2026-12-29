@@ -106,7 +106,7 @@ function follower(address: string, from: string, usual: number, close: () => voi
   const approveNow = (r: Payment) => action("Approve with my passkey", "Waiting for you…", async () => {
     // Fresh, because the approval's time limit starts at the server's clock.
     const view = await get<ToApprove & { digest: string }>(`/requests/${r.id}`);
-    const time = due.seconds();
+    const time = r.kind === "hold" ? due.seconds() : 0;
     const approval = await approve(view, r.kind, r.kind === "hold" ? held(view.digest, time) : fromHex(view.digest));
     show(sending(r));
     await post(`/requests/${r.id}/approve`, { ...approval, time }).finally(changed);
