@@ -18,7 +18,8 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const problems: string[] = [];
 page.on("console", (m) => m.type() === "error" && !m.text().includes("status of 400") && problems.push(m.text()));
 page.on("pageerror", (e) => problems.push(String(e)));
-page.setDefaultTimeout(75_000);
+// Proofs wait in line on a small server.
+page.setDefaultTimeout(180_000);
 
 const devtools = await page.context().newCDPSession(page);
 await devtools.send("WebAuthn.enable");
@@ -67,7 +68,7 @@ try {
 
     await phone("/", "home", /^Send money/);
     // The real-email pages, as they are once a mailbox is connected.
-    await page.route("**/api/config", (r) => r.fulfill({ json: { address: "pay@inbux.app", open: true, delay: 604800, deadlines: [604800], examples: {} } }));
+    await page.route("**/api/config", (r) => r.fulfill({ json: { address: "pay@inbux.app", open: true, delay: 604800, deadline: 604800, examples: {} } }));
     await page.goto(`${base}/open`);
     await page.getByLabel("Your Gmail address").fill("not an address");
     await button("Create my passkey").click();
@@ -166,7 +167,14 @@ try {
     assert.match(await page.getByLabel("Subject").inputValue(), /^Hold \$40 for joanne[0-9a-f]+@gmail\.com: Logo design$/);
     await send();
     await heading("Approve $40");
-    await done("ready to approve, with a deadline", "21-deal-approve");
+    const deadline = page.getByLabel("Deadline");
+    const local = (ms: number) => page.evaluate((t) => new Date(t - new Date(t).getTimezoneOffset() * 60_000).toISOString().slice(0, 16), ms);
+    await deadline.fill(await local(Date.now() - 3_600_000));
+    await button("Approve with my passkey").click();
+    await page.getByText("Pick a deadline that is still ahead.").waitFor();
+    const due = new Date(Date.now() + 3 * 86_400_000).setSeconds(0, 0);
+    await deadline.fill(await local(due));
+    await done("ready to approve, with a deadline of our own", "21-deal-approve");
     await button("Approve with my passkey").click();
     await heading("$40 is held for joanne");
     await heading(`Balance $${before - 40}`);
@@ -174,6 +182,8 @@ try {
     await done("the money is locked", "22-deal-held");
     await page.getByRole("link", { name: "See the deal" }).first().click();
     await page.getByText("No reply that says").waitFor();
+    const day = await page.evaluate((t) => new Date(t).toLocaleString("en-GB", { day: "numeric", month: "short" }), due);
+    await page.locator(".lines").getByText(day).waitFor();
     await done("the deal's page", "23-deal");
 
     for (const [name, reason, shot] of [

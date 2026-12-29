@@ -66,7 +66,7 @@ function world() {
     queue: 0, identify: async (address: string) => ({ address, code: "", id: Buffer.from(address).toString("hex") }),
     prove: async () => ({ public: [zero, zero, zero, zero], tail: "", proof: { a: "", b: "", c: "" } }),
   };
-  const service = new Service({ store, inbux, prover, lookup: gmail.lookup, url: "https://inbux.app", address: "pay@inbux.app", deadlines: [3600], send: async (l: Letter) => letters.push(l) } as any);
+  const service = new Service({ store, inbux, prover, lookup: gmail.lookup, url: "https://inbux.app", address: "pay@inbux.app", send: async (l: Letter) => letters.push(l) } as any);
   return { store, letters, calls, chain, accounts, service };
 }
 const approval = { authenticator_data: Buffer.alloc(1), client_data: Buffer.alloc(1), signature: Buffer.alloc(1), expires: 1n };
@@ -77,7 +77,7 @@ async function deal() {
   assert.equal(await w.service.receive(raw), "hold: waiting");
   const [r] = w.service.activity(maria).activity;
   w.letters.length = 0;
-  await assert.rejects(w.service.approve(r!.id, approval, 5), /deadline/);
+  for (const time of [undefined, 0, -5, 1.5, "3600", 90 * 86_400 + 1]) await assert.rejects(w.service.approve(r!.id, approval, time), /another deadline/);
   await w.service.approve(r!.id, approval, 3600);
   const d = w.store.deal(r!.id)!;
   const reply = (from: string, text: string, references = [d.thread, "<ours@gmail.com>"]) => w.service.receive(gmail.send(from, `Re: ${d.subject}`, { text, references }).raw);

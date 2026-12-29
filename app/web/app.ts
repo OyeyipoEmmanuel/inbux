@@ -15,8 +15,8 @@ export interface Config {
   open: boolean;
   /** Seconds before a new passkey takes over. */
   delay: number;
-  /** The deadlines a deal can have, in seconds. The first is the usual one. */
-  deadlines: number[];
+  /** How long people usually give a deal, in seconds. */
+  deadline: number;
   /** Real transactions to show as examples. */
   examples: { paid?: string; refused?: string };
 }

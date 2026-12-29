@@ -10,9 +10,6 @@ import { Prover } from "./prover.ts";
 import { Service } from "./service.ts";
 import { Store } from "./store.ts";
 
-const [MINUTE, DAY] = [60, 24 * 60 * 60];
-/** The first is what most people want. In practice mode people should see one pass. */
-const DEADLINES = { real: [7, 1, 3, 14, 30, 90].map((n) => n * DAY), practice: [60 * MINUTE, 3 * MINUTE, DAY] };
 
 const missing = () => {
   throw new Error("Run `npm start` in the main folder first");
@@ -39,7 +36,7 @@ const store = (d: Deployment) => new Store(join(ROOT, ".secrets", `${d.contract.
 const address = mail?.address ?? "pay@inbux.app";
 const realStore = store(real);
 const service = new Service({
-  inbux: await Inbux.connect(real, keypair, sender), prover, store: realStore, pepper, url: origin, address, deadlines: DEADLINES.real,
+  inbux: await Inbux.connect(real, keypair, sender), prover, store: realStore, pepper, url: origin, address,
   send: mail ? mailer(mail) : async () => {},
 });
 
@@ -47,7 +44,7 @@ const practice = new Practice();
 const practiceStore = store(simulated);
 const practiceService = new Service({
   inbux: await Inbux.connect(simulated, keypair, sender), prover, store: practiceStore, pepper,
-  url: `${origin}/practice`, address, deadlines: DEADLINES.practice, send: practice.deliver, lookup: practice.gmail.lookup,
+  url: `${origin}/practice`, address, deadline: 60 * 60, send: practice.deliver, lookup: practice.gmail.lookup,
 });
 
 for (const s of [service, practiceService]) {

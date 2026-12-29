@@ -32,11 +32,32 @@ export const place = (d: Deal) =>
   [d.incoming ? `Deliver before ${day(d.until)}` : `Due ${day(d.until)}`, d.incoming ? "Waiting for them to look" : "Pay or object",
     "Locked until you agree", d.incoming ? "You were paid" : "Paid", d.incoming ? "Went back to them" : "You have it back"][d.stage]!;
 
-/** The choice of a deadline. The passkey approves it together with the email. */
-export function deadline(choices: number[]) {
-  const select = h("select", { name: "deadline" }, [...choices].sort((a, b) => a - b).map((s) =>
-    h("option", { value: String(s), ...(s === choices[0] && { selected: true }) }, span(s))));
-  return { node: h("label", { class: "due" }, "Time to deliver", select), seconds: () => Number(select.value) };
+const LONGEST = 90 * 86_400;
+/** What a date field holds: local time, to the minute. */
+const local = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+/** The payer picks any date and time. The passkey approves it together with the email. */
+export function deadline(usual: number) {
+  const input = h("input", { type: "datetime-local", name: "deadline", required: true, oninput: () => { picked = true; } });
+  const label = h("label", { class: "due" }, "Deadline", input);
+  let picked = false;
+  return {
+    /** Asked for each time it is shown, so that the usual deadline counts from then. */
+    get node() {
+      const now = Date.now();
+      input.min = local(now + 60_000);
+      input.max = local(now + LONGEST * 1000);
+      if (!picked) input.value = local(now + usual * 1000);
+      return label;
+    },
+    /** How long that is from now, as the contract counts it. */
+    seconds() {
+      const left = Math.floor((new Date(input.value).getTime() - Date.now()) / 1000);
+      if (Number.isNaN(left)) throw new Error("Pick a date and a time for the deadline.");
+      if (left < 60) throw new Error("Pick a deadline that is still ahead.");
+      if (left > LONGEST) throw new Error("Pick a deadline within 90 days.");
+      return left;
+    },
+  };
 }
 /** What the passkey signs to hold money: the email's digest and the time, as the contract builds it. */
 export function held(digest: string, seconds: number) {

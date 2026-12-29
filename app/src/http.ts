@@ -115,7 +115,7 @@ function api(world: World, origin: string, cookie: string) {
 
     switch (`${req.method} ${what}${id ? "/:id" : ""}${verb ? "/" + verb : ""}`) {
       case "GET config":
-        return { address: world.address, open: world.open, delay: world.delay, deadlines: service.deadlines, examples };
+        return { address: world.address, open: world.open, delay: world.delay, deadline: service.deadline, examples };
 
       case "POST passkeys": {
         const b = await body(req);

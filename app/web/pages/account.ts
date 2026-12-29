@@ -96,12 +96,12 @@ const about = (a: Asked) => btoa(JSON.stringify([a.subject, Math.round((Date.now
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Follows one payment from the email to Stellar. */
-function follower(address: string, from: string, deadlines: number[], close: () => void, changed: () => void) {
+function follower(address: string, from: string, usual: number, close: () => void, changed: () => void) {
   const { node, show } = journey("h2");
   const steps = ["Email received", "Private proof made", "Approved with your passkey", "Money moved on Stellar"];
   const quiet = (label: string, onclick: (e: Event) => void) => h("button", { type: "button", class: "quiet", onclick }, label);
 
-  const due = deadline(deadlines);
+  const due = deadline(usual);
 
   const approveNow = (r: Payment) => action("Approve with my passkey", "Waiting for you…", async () => {
     // Fresh, because the approval's time limit starts at the server's clock.
@@ -232,7 +232,7 @@ export const account: Page = async ({ config, page, redraw }) => {
     terms.value = "";
     follow();
   };
-  const progress = follower(config.address, a.address, config.deadlines, close, () => look());
+  const progress = follower(config.address, a.address, config.deadline, close, () => look());
   const panel = h("section", { class: "card", tabindex: "-1" }, progress.node);
   const place = h("div", { class: "as-is" }, form);
   /** Shows the payment being followed. True when it has just finished. */

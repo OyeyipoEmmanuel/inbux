@@ -245,7 +245,7 @@ main > div { container-type: inline-size; }
 .modes button { min-height: 40px; padding: 0 8px; color: #3c424d; font-size: 0.93rem; }
 .modes button[aria-pressed="true"], .modes button[aria-pressed="true"]:not(:disabled):hover { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgb(11 13 18 / 0.14); }
 .due { grid-template-columns: 1fr auto; align-items: center; text-align: left; }
-select { min-height: 46px; padding: 0 12px; border: 1px solid #868d9a; border-radius: 12px; background: #fff; color: var(--ink); font: 550 1rem "Instrument Sans", system-ui, sans-serif; }
+.due input { width: auto; min-width: 0; min-height: 46px; padding: 0 12px; font-weight: 550; font-variant-numeric: tabular-nums; }
 
 /* A deal: the emails that made it */
 .thread { list-style: none; display: grid; gap: 10px; margin: 14px 0 18px; }

@@ -46,7 +46,7 @@ function checks(r: Request) {
 }
 
 export const request: Page = ({ config, page, id }) => {
-  const due = deadline(config.deadlines);
+  const due = deadline(config.deadline);
   const root = h("div", { class: "stack narrow" }, h("p", { role: "status" }, "Loading…"));
   /** Stays the same ring from sending to sent, so it can become the check. */
   const top = mark("busy");

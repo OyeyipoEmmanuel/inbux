@@ -9,6 +9,8 @@ import { saysDone, typed } from "./body.ts";
 import { STAGE, type Deal, type Gift, type Request, type Store } from "./store.ts";
 
 const HOUR = 60 * 60;
+/** As in the contract. */
+const LONGEST_DEAL = 90 * 24 * HOUR;
 const EMAILS_PER_HOUR = 20;
 const EMAILS_PER_DAY = 60;
 /** With more emails than this in line, a new one would wait for minutes. */
@@ -82,8 +84,8 @@ export interface Options {
   address: string;
   send: (letter: Letter) => Promise<unknown>;
   lookup?: KeyLookup;
-  /** The deadlines a deal can have, in seconds. */
-  deadlines?: number[];
+  /** How long people usually give a deal, in seconds. They can pick another deadline. */
+  deadline?: number;
 }
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -294,7 +296,7 @@ export class Service {
     const { inbux, store, prover, pepper } = this.o;
     const r = store.request(id);
     if (!r?.proof) throw new Problem("There is no such request.");
-    if (r.kind === "hold" && !this.o.deadlines?.includes(time as number)) throw new Problem(REASONS[24]!);
+    if (r.kind === "hold" && !(Number.isInteger(time) && (time as number) > 0 && (time as number) <= LONGEST_DEAL)) throw new Problem(REASONS[24]!);
     if (!store.claim(id, "waiting", "sending")) throw new Problem("This request was already handled.");
     store.update(id, { error: null });
     store.mark(id, "approved");
@@ -612,8 +614,8 @@ export class Service {
     }
   }
 
-  get deadlines() {
-    return this.o.deadlines ?? [];
+  get deadline() {
+    return this.o.deadline ?? 7 * 24 * HOUR;
   }
 
   /**
