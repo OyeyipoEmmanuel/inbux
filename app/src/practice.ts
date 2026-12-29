@@ -5,7 +5,7 @@
  */
 import type { Letter } from "./letters.ts";
 import { Expiring } from "./session.ts";
-import { SimulatedGmail } from "./simulated.ts";
+import { SimulatedGmail, SimulatedPhone } from "./simulated.ts";
 
 interface Received {
   to: string;
@@ -27,6 +27,18 @@ export class Practice {
   };
   write(box: string, subject: string): Buffer {
     return this.gmail.send(`You <${this.addresses(box).you}>`, subject).raw;
+  }
+  /** Joanne, the friend, has a phone of her own here, so that one visitor can try both sides of a deal. */
+  private phones = new Expiring<SimulatedPhone>(24 * 60 * 60 * 1000);
+  phone(box: string) {
+    const phone = this.phones.get(box) ?? new SimulatedPhone();
+    this.phones.set(box, phone);
+    return phone;
+  }
+  /** An email from the friend, or from a stranger who found out about the deal. */
+  writeAs(who: "friend" | "stranger", box: string, subject: string, reply?: { text: string; references: string[] }): Buffer {
+    const from = who === "friend" ? `Joanne <${this.addresses(box).friend}>` : `Stranger <stranger${box}@gmail.com>`;
+    return this.gmail.send(from, subject, reply).raw;
   }
   read(box: string): Received[] {
     const { you, friend } = this.addresses(box);

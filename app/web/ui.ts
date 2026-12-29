@@ -71,13 +71,15 @@ export interface ReceiptProps {
   /** When Stellar confirmed it. */
   settled?: number | undefined;
   fresh?: boolean;
+  /** What a deal is for. */
+  terms?: string;
   /** Shown until it is settled. */
   state?: string;
   /** The part a cheat changed. */
   forged?: "amount" | "to" | "again" | undefined;
 }
 /** Every payment is one of these. */
-export function receipt({ from, to, amount, settled, fresh = false, state = "Not sent", forged }: ReceiptProps) {
+export function receipt({ from, to, amount, settled, fresh = false, state = "Not sent", forged, terms }: ReceiptProps) {
   const person = (who: string) => [face(who), h("span", {}, who.split("@")[0]!, who.includes("@") && [h("wbr"), `@${who.split("@")[1]}`])];
   const paid = settled !== undefined && !forged;
   return h("div", { class: `pay card${forged ? " forged" : ""}` },
@@ -88,6 +90,7 @@ export function receipt({ from, to, amount, settled, fresh = false, state = "Not
     lines([
       ["From", person(from)],
       ["To", forged === "to" ? h("span", { class: "changed" }, to) : person(to)],
+      ...(terms ? [["For", terms] as [string, Child]] : []),
       ["Fee", "$0, we pay it"],
       ...(paid ? [["Settled", new Date(settled).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "medium" })] as [string, Child]] : []),
     ]));

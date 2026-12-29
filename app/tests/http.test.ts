@@ -68,7 +68,7 @@ test("emails naming an impossible key are ignored, not tried again", async () =>
 
 const request = (id: string, change: Partial<Request>): Request => ({
   id, kind: "pay", status: "waiting", digest: id, sender: "maria@gmail.com", recipient: null, amount: null, units: null, subject: "", message_id: "",
-  signed: Buffer.alloc(1), signature: Buffer.alloc(1), modulus: Buffer.alloc(1), time: 1000, proof: null, tx: null, error: null, gift: null, times: "{}", approval: null, resources: null, ...change,
+  signed: Buffer.alloc(1), signature: Buffer.alloc(1), modulus: Buffer.alloc(1), time: 1000, proof: null, tx: null, error: null, gift: null, times: "{}", approval: null, resources: null, deal: null, ...change,
 });
 test("only unfinished work is picked up after a restart", () => {
   const s = new Store(":memory:");

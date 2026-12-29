@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { accountCommand, type Approval } from "./contract.ts";
 import { readJson } from "./files.ts";
 import type { Practice } from "./practice.ts";
-import { Problem, type Cheat, type Service } from "./service.ts";
+import { Problem, type Cheat, type DealCheat, type Service, type Step } from "./service.ts";
 import { Limiter, Sessions, visitor } from "./session.ts";
 import type { Store } from "./store.ts";
 import { website } from "./website.ts";
@@ -80,6 +80,20 @@ function api(world: World, origin: string, cookie: string) {
   const allow = (limiter: Limiter, key: string) => {
     if (!limiter.allow(key)) throw new Problem("That is a lot of tries. Please wait an hour.");
   };
+  const joining = new Map<string, Promise<unknown>>();
+  /** Opens the practice friend's account, once. */
+  const join = (practice: Practice, box: string) => {
+    const { friend } = practice.addresses(box);
+    if (store.credentialsOf(friend).length > 0) return Promise.resolve();
+    const running = joining.get(box);
+    if (running) return running;
+    const { passkey } = practice.phone(box);
+    const subject = accountCommand("open", passkey);
+    store.addPasskey(subject.slice(-32), passkey, `friend${box}`);
+    const work = service.receive(practice.writeAs("friend", box, subject)).finally(() => joining.delete(box));
+    joining.set(box, work);
+    return work;
+  };
   const setCookie = (res: ServerResponse, token: string, seconds: number) =>
     res.setHeader("set-cookie", `${cookie}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${origin.startsWith("https:") ? "; Secure" : ""}`);
 
@@ -101,7 +115,7 @@ function api(world: World, origin: string, cookie: string) {
 
     switch (`${req.method} ${what}${id ? "/:id" : ""}${verb ? "/" + verb : ""}`) {
       case "GET config":
-        return { address: world.address, open: world.open, delay: world.delay, examples };
+        return { address: world.address, open: world.open, delay: world.delay, deadlines: service.deadlines, examples };
 
       case "POST passkeys": {
         const b = await body(req);
@@ -161,7 +175,17 @@ function api(world: World, origin: string, cookie: string) {
       case "GET requests/:id":
         return service.view(id!, reader());
       case "POST requests/:id/approve":
-        return service.approve(id!, approval(await body(req)));
+        return body(req).then((b) => service.approve(id!, approval(b), b.time));
+      case "GET deals/:id":
+        return service.dealView(id!, reader());
+      case "GET deals/:id/release":
+      case "GET deals/:id/object":
+      case "GET deals/:id/refund":
+        return service.stepView(id!, verb as Step);
+      case "POST deals/:id/release":
+      case "POST deals/:id/object":
+      case "POST deals/:id/refund":
+        return service.step(id!, verb as Step, approval(await body(req)));
       case "POST requests/:id/cheat": {
         const { how } = await body(req);
         if (!CHEATS.includes(how as string)) throw new Problem("Unknown kind of cheating.");
@@ -182,7 +206,29 @@ function api(world: World, origin: string, cookie: string) {
         if (service.busy) throw new Problem("Many people are trying Inbux right now. Please send it again in a minute.");
         allow(limits.visitorMail, from);
         allow(limits.mail, "");
-        return { outcome: await service.receive(practice.write(id!, subject)) };
+        const outcome = await service.receive(practice.write(id!, subject));
+        // Joanne gets ready while the visitor picks a deadline, so her reply can count at once.
+        if (outcome === "hold: waiting") join(practice, id!).catch(console.error);
+        return { outcome };
+      }
+      case "POST box/:id/reply": {
+        if (!practice || !BOX.test(id!)) return;
+        const { deal, how } = await body(req);
+        const d = typeof deal === "string" ? store.deal(deal) : undefined;
+        if (d?.sender !== practice.addresses(id!).you || d.recipient !== practice.addresses(id!).friend) throw new Problem("Start a deal with Joanne first.");
+        if (service.busy) throw new Problem("Many people are trying Inbux right now. Please send it again in a minute.");
+        allow(limits.visitorMail, from);
+        allow(limits.mail, "");
+        const subject = `Re: ${d.subject}`;
+        if (how === "stranger" || how === "elsewhere") {
+          allow(limits.allCheats, "");
+          const references = [how === "stranger" ? d.thread : `<another-${id}@mail.gmail.com>`];
+          return service.cheatDeal(d.id, practice.writeAs(how === "stranger" ? "stranger" : "friend", id!, subject, { text: "Done", references }), how as DealCheat);
+        }
+        await join(practice, id!);
+        const you = practice.addresses(id!).you;
+        await practice.deliver({ to: you, subject, text: "", parts: { title: "Joanne replied", lines: ["Done! Here it is."] } });
+        return { outcome: await service.receive(practice.writeAs("friend", id!, subject, { text: "Done! Here it is.", references: [d.thread] })) };
       }
     }
   };

@@ -15,17 +15,20 @@ const look = () => {
 for (const event of ["blur", "focus"]) addEventListener(event, look);
 document.addEventListener("visibilitychange", look);
 
-const mailto = (address: string, subject: string) => `mailto:${address}?subject=${encodeURIComponent(subject)}`;
+/** What else the email carries: who gets a copy, and a word to them. */
+export interface More { cc: string; body: string }
+const extra = (more?: More) => (more ? `&cc=${encodeURIComponent(more.cc)}&body=${encodeURIComponent(more.body)}` : "");
+const mailto = (address: string, subject: string, more?: More) => `mailto:${address}?subject=${encodeURIComponent(subject)}${extra(more)}`;
 
-export function compose(address: string, subject: string, from?: string) {
+export function compose(address: string, subject: string, from?: string, more?: More) {
   if (practice()) return draft(subject);
   back = undefined;
   // Phones have a Gmail app, and only these links carry the subject into it.
-  if (ios) location.href = `googlegmail:///co?to=${address}&subject=${encodeURIComponent(subject)}`;
-  else if (android) location.href = mailto(address, subject);
+  if (ios) location.href = `googlegmail:///co?to=${address}&subject=${encodeURIComponent(subject)}${extra(more)}`;
+  else if (android) location.href = mailto(address, subject, more);
   else {
     // Google does not let Gmail live inside another page, so it gets a small window next to ours.
-    const query = new URLSearchParams({ view: "cm", fs: "1", tf: "cm", to: address, su: subject, ...(from && { authuser: from }) });
+    const query = new URLSearchParams({ view: "cm", fs: "1", tf: "cm", to: address, su: subject, ...more, ...(from && { authuser: from }) });
     const [width, height] = [Math.min(640, screen.availWidth), Math.min(640, screen.availHeight)];
     const [left, top] = [Math.max(0, screenX + outerWidth - width - 24), Math.max(0, screenY + 96)];
     window.open(`https://mail.google.com/mail/?${query}`, "_blank", `popup,noopener,width=${width},height=${height},left=${left},top=${top}`);
@@ -33,9 +36,9 @@ export function compose(address: string, subject: string, from?: string) {
 }
 
 /** For phones on which the Gmail app does not open. */
-export function otherWay(address: string, subject: string): { label: string; run: (e: Event) => void } | undefined {
+export function otherWay(address: string, subject: string, more?: More): { label: string; run: (e: Event) => void } | undefined {
   if (practice()) return;
-  if (ios) return { label: "Use my mail app", run: () => { location.href = mailto(address, subject); } };
+  if (ios) return { label: "Use my mail app", run: () => { location.href = mailto(address, subject, more); } };
   if (android) return { label: "Copy the subject", run: async ({ currentTarget: button }) => { await navigator.clipboard.writeText(subject); (button as HTMLElement).textContent = "Copied"; } };
 }
 

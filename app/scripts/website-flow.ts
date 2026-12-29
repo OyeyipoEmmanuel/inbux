@@ -2,7 +2,7 @@
  * Uses the website like a person would, in a real Chrome with a virtual fingerprint reader:
  * practice mode from opening an account to cancelling a thief's recovery.
  * Start the server first. Usage: node scripts/website-flow.ts [folder for screenshots] [part]
- * The parts are pages, pay and follow. They can run at the same time; without one, all run in turn.
+ * The parts are pages, pay, deal and follow. They can run at the same time; without one, all run in turn.
  */
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
@@ -11,7 +11,7 @@ import { chromium } from "playwright-core";
 
 const base = process.env.INBUX_URL ?? "http://localhost:4321";
 const [folder, part] = process.argv.slice(2);
-const runs = (name: "pages" | "pay" | "follow") => !part || part === name;
+const runs = (name: "pages" | "pay" | "deal" | "follow") => !part || part === name;
 if (folder) mkdirSync(folder, { recursive: true });
 const browser = await chromium.launch({ channel: "chrome" });
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -67,7 +67,7 @@ try {
 
     await phone("/", "home", /^Send money/);
     // The real-email pages, as they are once a mailbox is connected.
-    await page.route("**/api/config", (r) => r.fulfill({ json: { address: "pay@inbux.app", open: true, delay: 604800, examples: {} } }));
+    await page.route("**/api/config", (r) => r.fulfill({ json: { address: "pay@inbux.app", open: true, delay: 604800, deadlines: [604800], examples: {} } }));
     await page.goto(`${base}/open`);
     await page.getByLabel("Your Gmail address").fill("not an address");
     await button("Create my passkey").click();
@@ -86,7 +86,7 @@ try {
     await page.unroute("**/api/config");
   }
 
-  if (runs("pay") || runs("follow")) {
+  if (runs("pay") || runs("deal") || runs("follow")) {
     await page.goto(`${base}/practice`);
     await done("practice page", "2-practice");
     await page.getByRole("link", { name: "Open a practice account" }).click();
@@ -153,6 +153,49 @@ try {
     await heading("Balance $100");
     await page.getByText("You took it back").waitFor();
     await done("money taken back: $100", "12-account");
+  }
+
+  if (runs("deal")) {
+    const before = Number((await page.locator(".balance").getAttribute("aria-label"))!.split("$")[1]);
+    await button("Pay when it’s done").click();
+    await page.getByLabel("Dollars").fill("40");
+    await page.getByLabel("What for").fill("Logo design");
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>("[name=to]")!.value.startsWith("joanne"));
+    await done("a deal, ready to write", "20-deal-form");
+    await button("Put it in the mailbox").click();
+    assert.match(await page.getByLabel("Subject").inputValue(), /^Hold \$40 for joanne[0-9a-f]+@gmail\.com: Logo design$/);
+    await send();
+    await heading("Approve $40");
+    await done("ready to approve, with a deadline", "21-deal-approve");
+    await button("Approve with my passkey").click();
+    await heading("$40 is held for joanne");
+    await heading(`Balance $${before - 40}`);
+    await page.waitForTimeout(900);
+    await done("the money is locked", "22-deal-held");
+    await page.getByRole("link", { name: "See the deal" }).first().click();
+    await page.getByText("No reply that says").waitFor();
+    await done("the deal's page", "23-deal");
+
+    for (const [name, reason, shot] of [
+      ["Reply as a stranger", "not from the person the money is held for", "24-deal-stranger"],
+      ["Use Joanne’s reply to another email", "not a reply to the one that made the deal", "25-deal-elsewhere"],
+    ] as const) {
+      await button(name).click();
+      await page.getByText(reason).waitFor();
+      await button(name).waitFor();
+      await done(`${name}: refused, ${await page.getByRole("link", { name: "See the refusal" }).getAttribute("href")}`, shot);
+    }
+
+    await button("Reply “Done” as Joanne").click();
+    await heading("Is it what you asked for?");
+    await page.waitForTimeout(500);
+    await done("Joanne delivered by reply", "26-deal-delivered");
+    await button("Pay $40").click();
+    await heading("$40 paid to joanne");
+    await page.waitForTimeout(900);
+    await done(`paid: ${await page.getByRole("link", { name: "See the transaction" }).last().getAttribute("href")}`, "27-deal-paid");
+    await phone(new URL(page.url()).pathname, "deal", /paid to joanne/);
+    await phone("/practice/account", "account-deals", /^Balance/);
   }
 
   if (runs("follow")) {

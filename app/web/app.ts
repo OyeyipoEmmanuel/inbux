@@ -2,6 +2,7 @@
 import { get, link, practice, Refusal } from "./api.ts";
 import { mailbox } from "./mailbox.ts";
 import { account } from "./pages/account.ts";
+import { deal } from "./pages/deal.ts";
 import { home } from "./pages/home.ts";
 import { open, recover } from "./pages/open.ts";
 import { request } from "./pages/request.ts";
@@ -14,6 +15,8 @@ export interface Config {
   open: boolean;
   /** Seconds before a new passkey takes over. */
   delay: number;
+  /** The deadlines a deal can have, in seconds. The first is the usual one. */
+  deadlines: number[];
   /** Real transactions to show as examples. */
   examples: { paid?: string; refused?: string };
 }
@@ -32,6 +35,7 @@ const PAGES: [RegExp, Page][] = [
   [/^\/open$/, open],
   [/^\/recover$/, recover],
   [/^\/account$/, account],
+  [/^\/deal\/([0-9a-f]{32})$/, deal],
   [/^\/(?:approve|pay)\/([0-9a-f]{32})$/, request],
 ];
 
@@ -53,7 +57,7 @@ function jump(section: string, behavior: ScrollBehavior) {
   (target?.closest(".pin-spacer") ?? target)?.scrollIntoView({ behavior });
 }
 
-const SECTIONS = [["how", "How it works"], ["safety", "Security"], ["cheat", "Try to cheat"], ["questions", "Questions"]] as const;
+const SECTIONS = [["how", "How it works"], ["deals", "Deals"], ["safety", "Security"], ["cheat", "Try to cheat"], ["questions", "Questions"]] as const;
 const sections = () => SECTIONS.map(([id, name]) => h("a", { href: `/#${id}` }, name));
 
 /** Everything in the top bar, for screens too narrow to show it. */

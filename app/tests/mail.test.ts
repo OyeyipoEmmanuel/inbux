@@ -47,9 +47,11 @@ test("understands subjects", () => {
   assert.deepEqual(parse("send $20.50 to joanne@gmail.com"), { kind: "pay", amount: "$20.50", units: 205_000_000n, to: "joanne@gmail.com" });
   const g = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
   assert.deepEqual(parse(`Send 5 to ${g}`), { kind: "withdraw", amount: "5", units: 50_000_000n, to: g });
+  assert.deepEqual(parse("Hold $200 for Joanne@gmail.com: Logo for ACME: blue"), { kind: "hold", amount: "$200", units: 2_000_000_000n, to: "joanne@gmail.com", terms: "Logo for ACME: blue" });
+  assert.deepEqual(parse("hold 5 usdc for joanne@gmail.com"), { kind: "hold", amount: "5", units: 50_000_000n, to: "joanne@gmail.com", terms: "" });
   assert.equal(parse("Open account " + "a1".repeat(16))?.kind, "open");
   for (const s of ["", "hello", "Send 0 to a@gmail.com", "Send -5 to a@gmail.com", "Send 1,000 to a@gmail.com", "Send 5 EURC to a@gmail.com",
-    "Send 20 USDC to a@yahoo.com", "Send 20 USDC to a@gmail.com now", "Re: Send 20 USDC to a@gmail.com", "Open account a1"]) {
+    "Send 20 USDC to a@yahoo.com", "Send 20 USDC to a@gmail.com now", "Re: Send 20 USDC to a@gmail.com", "Re: Hold 20 for a@gmail.com: x", "Hold 20 to a@gmail.com", "Hold 20 for a@gmail.com logo", "Hold 0 for a@gmail.com", "Open account a1"]) {
     assert.equal(parse(s), undefined, s);
   }
 });

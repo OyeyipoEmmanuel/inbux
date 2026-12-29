@@ -38,12 +38,14 @@ if (!existsSync(at("app/node_modules"))) {
   step("Installing the website's libraries");
   run("npm", ["ci", "--omit=dev", "--no-audit", "--no-fund"], at("app"));
 }
-if (!["pay.key", "own.key", "pay.vk.json", "own.vk.json"].every((name) => existsSync(at("keys", name)))) {
+// A contract works only with the keys it was made with.
+const newKeys = !["pay.key", "own.key", "pay.vk.json", "own.vk.json"].every((name) => existsSync(at("keys/2", name)));
+if (newKeys) {
   step("Making proving keys (about 15 seconds)");
-  run(prover, ["setup", at("keys")]);
+  run(prover, ["setup", at("keys/2")]);
 }
 for (const kind of ["simulated", "gmail"]) {
-  if (existsSync(at("deployments/localhost", `${kind}.json`))) continue;
+  if (!newKeys && existsSync(at("deployments/localhost", `${kind}.json`))) continue;
   step(`Putting the contract for ${kind === "gmail" ? "real Gmail" : "practice mode"} on Stellar's test network`);
   run(process.execPath, ["scripts/deploy.ts", kind, wasm], at("app"));
 }

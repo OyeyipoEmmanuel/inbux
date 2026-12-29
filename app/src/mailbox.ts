@@ -20,17 +20,20 @@ export function mailSettings(env = process.env): MailSettings | undefined {
 
 export function sender({ user, pass, smtp, address }: MailSettings) {
   const transport = createTransport({ host: smtp, port: 465, secure: true, auth: { user, pass }, connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000 });
-  return ({ to, subject, text, html, replyTo }: Letter) =>
+  return ({ to, subject, text, html, replyTo, copyTo }: Letter) =>
     transport.sendMail({
       from: { name: "Inbux", address },
       to: { name: "", address: to },
       subject, text, ...(html && { html }),
+      ...(copyTo && { replyTo: [address, copyTo] }),
       ...(replyTo && { inReplyTo: replyTo, references: replyTo }),
       headers: { "Auto-Submitted": replyTo ? "auto-replied" : "auto-generated" },
     });
 }
 
 const TRIES = 3;
+/** Enough of an email for its headers and text. */
+const START = 256 * 1024;
 
 /** Resolves when `over` says so, looking every two seconds, or after twenty. */
 export const lull = (over: () => boolean, step = 2000) =>
@@ -71,7 +74,11 @@ export async function watch(settings: MailSettings, receive: (raw: Buffer) => Pr
           arrived = false;
           const unread = (await client.search({ seen: false }, { uid: true })) || [];
           for (const uid of unread) {
-            const mail = await client.fetchOne(uid, { source: { maxLength: 256 * 1024 } }, { uid: true });
+            let mail = await client.fetchOne(uid, { size: true, source: { maxLength: START } }, { uid: true });
+            // A reply may bring the work itself. Its text counts only if all of it is what Gmail signed.
+            if (mail && mail.size! > START && /^references:/im.test(mail.source!.subarray(0, 32 * 1024).toString("latin1"))) {
+              mail = await client.fetchOne(uid, { source: true }, { uid: true });
+            }
             try {
               if (mail && mail.source) await receive(mail.source);
               failed.delete(uid);

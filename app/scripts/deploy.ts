@@ -11,7 +11,7 @@ import {
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Sender } from "../src/contract.ts";
-import { readJson, secret, sha256, writeJson, type Deployment } from "../src/files.ts";
+import { KEYS, readJson, secret, sha256, writeJson, type Deployment } from "../src/files.ts";
 import { gmailKey, modulusOf } from "../src/dkim.ts";
 import { Prover } from "../src/prover.ts";
 import { SimulatedGmail } from "../src/simulated.ts";
@@ -58,7 +58,7 @@ const prover = new Prover();
 await prover.ready;
 type Vk = { alpha: string; beta: string; gamma: string; delta: string; ic: string[] };
 const verifyingKey = (name: string) => {
-  const { ic, ...points } = readJson<Vk>(`keys/${name}.vk.json`);
+  const { ic, ...points } = readJson<Vk>(`${KEYS}/${name}.vk.json`);
   const bytes = Object.fromEntries(Object.entries(points).map(([k, v]) => [k, Buffer.from(v, "hex")]));
   return { ...bytes, ic: ic.map((p) => Buffer.from(p, "hex")) };
 };

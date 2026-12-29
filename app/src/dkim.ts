@@ -20,6 +20,10 @@ export interface SignedMail {
   to: string;
   subject: string;
   messageId: string;
+  /** Message-IDs of the emails before this one in the conversation. */
+  references: string[];
+  /** Whether the text and attachments are the ones that were signed too. */
+  whole: boolean;
 }
 
 /** Finds the public key a selector names. */
@@ -47,6 +51,15 @@ export const gmailKey: KeyLookup = async (selector) => {
 export const modulusOf = (key: KeyObject) => Buffer.from(key.export({ format: "jwk" }).n!, "base64url");
 
 const relaxed = (value: string) => value.replace(/\r?\n/g, "").replace(/[ \t]+/g, " ").trim();
+
+/** SHA-256 of an email's body the way the signature counts it (relaxed). */
+export function bodyHash(raw: Buffer): string {
+  const text = raw.toString("latin1");
+  const gap = /\r?\n\r?\n/.exec(text);
+  const lines = (gap ? text.slice(gap.index + gap[0].length) : "").split(/\r?\n/).map((l) => l.replace(/[ \t]+/g, " ").replace(/ $/, ""));
+  while (lines.at(-1) === "") lines.pop();
+  return sha256(Buffer.from(lines.map((l) => `${l}\r\n`).join(""), "latin1")).toString("base64");
+}
 
 function tags(value: string): Record<string, string> {
   const pairs = relaxed(value).split(";").map((t) => t.trim()).filter(Boolean);
@@ -119,5 +132,7 @@ export async function readMail(raw: Buffer, lookup: KeyLookup = gmailKey): Promi
     to: get("to"),
     subject: get("subject"),
     messageId: get("message-id"),
+    references: get("references").split(" ").filter(Boolean),
+    whole: t.c.endsWith("/relaxed") && !t.l && bodyHash(raw) === t.bh?.replace(/\s/g, ""),
   };
 }

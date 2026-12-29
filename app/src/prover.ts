@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { ROOT } from "./files.ts";
+import { KEYS, ROOT } from "./files.ts";
 
 export interface Proven {
   public: string[];
@@ -19,7 +19,7 @@ export interface Identity {
 
 function binary(): string {
   const exe = process.platform === "win32" ? "inbux-prover.exe" : "inbux-prover";
-  const places = [process.env.INBUX_PROVER, join(ROOT, "target/release", exe), join(ROOT, "keys", exe)];
+  const places = [process.env.INBUX_PROVER, join(ROOT, "target/release", exe), join(ROOT, KEYS, exe)];
   const found = places.find((p) => p && existsSync(p));
   if (!found) throw new Error("Build the prover first: cargo build --release -p inbux-prover");
   return found;
@@ -35,7 +35,7 @@ export class Prover {
   readonly stopped: Promise<void>;
 
   constructor() {
-    this.process = spawn(binary(), ["serve", join(ROOT, "keys")], { stdio: ["pipe", "pipe", "inherit"] });
+    this.process = spawn(binary(), ["serve", join(ROOT, KEYS)], { stdio: ["pipe", "pipe", "inherit"] });
     this.ready = this.next();
     createInterface({ input: this.process.stdout! }).on("line", (line) => {
       const request = this.waiting.shift();

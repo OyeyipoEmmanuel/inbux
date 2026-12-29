@@ -1,6 +1,7 @@
-import { get, link, post, practice, Refusal } from "../api.ts";
+import { box, get, link, post, practice, Refusal } from "../api.ts";
 import { go, type Page } from "../app.ts";
-import { compose, otherWay, waiting } from "../compose.ts";
+import { compose, otherWay, waiting, type More } from "../compose.ts";
+import { deadline, held, place as stageOf, short, type Deal } from "../deals.ts";
 import { journey, type View } from "../journey.ts";
 import { approve, fromHex, type ToApprove } from "../passkey.ts";
 import { tell } from "../share.ts";
@@ -23,6 +24,7 @@ interface Payment {
 interface Live {
   waiting: { number: string; to: string; amount: string }[];
   activity: Payment[];
+  deals: Deal[];
 }
 interface Account extends Live {
   address: string;
@@ -34,6 +36,7 @@ interface Account extends Live {
 /** An email this page asked for. */
 interface Asked {
   subject: string;
+  more?: More | undefined;
   write: () => void;
   since: number;
   /** It came, but from an address without an account. */
@@ -93,20 +96,32 @@ const about = (a: Asked) => btoa(JSON.stringify([a.subject, Math.round((Date.now
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Follows one payment from the email to Stellar. */
-function follower(address: string, from: string, close: () => void, changed: () => void) {
+function follower(address: string, from: string, deadlines: number[], close: () => void, changed: () => void) {
   const { node, show } = journey("h2");
   const steps = ["Email received", "Private proof made", "Approved with your passkey", "Money moved on Stellar"];
   const quiet = (label: string, onclick: (e: Event) => void) => h("button", { type: "button", class: "quiet", onclick }, label);
 
+  const due = deadline(deadlines);
+
   const approveNow = (r: Payment) => action("Approve with my passkey", "Waiting for you…", async () => {
     // Fresh, because the approval's time limit starts at the server's clock.
     const view = await get<ToApprove & { digest: string }>(`/requests/${r.id}`);
-    const approval = await approve(view, r.kind, fromHex(view.digest));
-    show({ state: "busy", title: `Sending ${r.amount}`, text: `To ${r.who}. Stellar is confirming it.`, steps, over: 3 });
-    await post(`/requests/${r.id}/approve`, approval).finally(changed);
+    const time = due.seconds();
+    const approval = await approve(view, r.kind, r.kind === "hold" ? held(view.digest, time) : fromHex(view.digest));
+    show(sending(r));
+    await post(`/requests/${r.id}/approve`, { ...approval, time }).finally(changed);
   }, "wide");
 
-  const view = (r: Payment | undefined, asked: Asked | undefined, gift: boolean): View => {
+  const sending = (r: Payment): View => ({
+    state: "busy", title: r.kind === "hold" ? `Locking ${r.amount}` : `Sending ${r.amount}`, text: `${r.kind === "hold" ? "For" : "To"} ${r.who}. Stellar is confirming it.`, steps, over: 3,
+  });
+  const view = (deal: Deal | undefined, r: Payment | undefined, asked: Asked | undefined, gift: boolean): View => {
+    if (deal) {
+      return {
+        state: "done", title: `${deal.amount} is held for ${short(deal.who)}`, text: "It is locked on Stellar. We wrote to them in your conversation.",
+        end: () => h("div", { class: "row" }, h("a", { class: "button", href: link(`/deal/${deal.id}`) }, "See the deal"), quiet("Close", close)),
+      };
+    }
     if (!r && asked?.stray) {
       return {
         state: "bad", title: "That came from another Gmail", text: `Your email arrived, but not from ${from}. Switch to that account in Gmail and send it again. No money was moved.`,
@@ -114,7 +129,7 @@ function follower(address: string, from: string, close: () => void, changed: () 
       };
     }
     if (!r) {
-      const other = asked && otherWay(address, asked.subject);
+      const other = asked && otherWay(address, asked.subject, asked.more);
       return {
         state: "busy", ...waiting(from), steps,
         end: () => h("div", { class: "row" }, asked && quiet("Write it again", asked.write), other && quiet(other.label, other.run), quiet("Cancel", close)),
@@ -128,11 +143,11 @@ function follower(address: string, from: string, close: () => void, changed: () 
     }
     if (r.status === "failed") return { state: "bad", title: "This did not go through", text: `${r.error ?? "Please try again."} No money was moved.`, end: () => quiet("Try again", close) };
     if (expired(r)) return { state: "bad", title: "This request has expired", text: "No money was moved.", end: () => quiet("Try again", close) };
-    if (moving(r)) return { state: "busy", title: `Sending ${r.amount}`, text: `To ${r.who}. Stellar is confirming it.`, steps, over: 3 };
-    if (!r.ready) return { state: "busy", title: "We got your email", text: `Getting ${r.amount} to ${r.who} ready. The private proof takes about 20 seconds.`, steps, over: 1 };
+    if (moving(r)) return sending(r);
+    if (!r.ready) return { state: "busy", title: "We got your email", text: `Getting ${r.amount} ${r.kind === "hold" ? "for" : "to"} ${r.who} ready. The private proof takes about 20 seconds.`, steps, over: 1 };
     return {
-      state: "you", title: `Approve ${r.amount}`, text: [`To ${r.who}. Nothing moves until you approve.`, r.error && ` ${r.error}`].filter(Boolean).join(""), steps, over: 2,
-      end: () => h("div", { class: "stack tight" }, approveNow(r), h("div", {}, quiet("Not now", close))),
+      state: "you", title: `Approve ${r.amount}`, text: [`${r.kind === "hold" ? "For" : "To"} ${r.who}. Nothing moves until you approve.`, r.error && ` ${r.error}`].filter(Boolean).join(""), steps, over: 2,
+      end: () => h("div", { class: "stack tight" }, r.kind === "hold" && due.node, approveNow(r), h("div", {}, quiet("Not now", close))),
     };
   };
   return { node, update: (...o: Parameters<typeof view>) => show(view(...o)) };
@@ -157,30 +172,55 @@ export const account: Page = async ({ config, page, redraw }) => {
   const error = h("p", { class: "error", role: "alert" });
   const people = h("div", { class: "chips", role: "group", "aria-label": "People you paid" });
   const pick = (value: string) => h("button", { type: "button", class: "chip", onclick: () => { amount.value = value; error.textContent = ""; to.focus(); } }, `$${value}`);
+  /** Whether the money waits until the work is done. */
+  let deal = false;
+  const terms = h("input", { name: "terms", autocomplete: "off", maxlength: "60", placeholder: "Logo design", "aria-label": "What for" });
+  const what = h("div", { class: "ask-to", hidden: true }, h("span", { "aria-hidden": "true" }, "For"), terms);
+  const hint = h("p", { class: "small soft" });
+  const modes = ([["Send now", false], ["Pay when it’s done", true]] as const).map(([label, value]) =>
+    h("button", { type: "button", onclick: () => choose(value) }, label));
+  const choose = (value: boolean) => {
+    deal = value;
+    modes.forEach((b, i) => b.setAttribute("aria-pressed", String(!!i === deal)));
+    what.hidden = !deal;
+    error.textContent = "";
+    hint.textContent = deal
+      ? `The money is locked on Stellar. They are paid when they reply that it is done and you agree. If they miss the deadline, it comes back.`
+      : "Nothing moves until you approve it with your passkey. A Stellar address works too.";
+    // In practice mode, Joanne is the one who can answer.
+    if (deal && practice() && !to.value) get<{ friend: string }>(`/box/${box()}`).then((b) => { to.value ||= b.friend; }).catch(() => {});
+  };
   const submit = (e: Event) => {
     e.preventDefault();
+    const why = terms.value.trim();
     const [n, who] = [amount.value.trim().replace(/^\$/, ""), to.value.trim()];
     const known = /^[^@\s]+@gmail\.com$/i.test(who) || /^(?:[GC][A-Z2-7]{55}|M[A-Z2-7]{68})$/i.test(who);
     error.textContent = !/^\d+(\.\d{1,7})?$/.test(n) || Number(n) === 0 ? "Enter an amount, like 20 or 20.50."
       : Number(n) > dollarsIn(a.balance) ? `You have ${a.balance}. ${dollarsIn(a.balance) ? "Enter that much or less." : "Add money first."}`
+      : deal && !who.includes("@") ? "Enter a Gmail address. They deliver by replying to an email."
       : !known ? "Enter a Gmail address or a Stellar address."
-      : mailbox(who) === mailbox(a.address) ? "That is your own address." : "";
+      : mailbox(who) === mailbox(a.address) ? "That is your own address."
+      : deal && !why ? "Say what the money is for."
+      : deal && !/^[\x20-\x7e]*$/.test(why) ? "Use plain letters for what it is for." : "";
     if (error.textContent) return;
-    const subject = `Send $${n} to ${who}`;
+    const subject = deal ? `Hold $${n} for ${who}: ${why}` : `Send $${n} to ${who}`;
+    const more = deal ? { cc: who, body: `I am putting $${n} aside for this. Inbux locks it on Stellar and writes to you in this conversation.` } : undefined;
     const write = () => {
-      following = { asked: { subject, write, since: Date.now() }, seen: new Set(a.activity.map((r) => r.id)) };
-      compose(config.address, subject, a.address);
+      following = { asked: { subject, more, write, since: Date.now() }, seen: new Set(a.activity.map((r) => r.id)) };
+      compose(config.address, subject, a.address, more);
       follow();
     };
     write();
   };
   const form = h("form", { class: "card ask", onsubmit: submit, oninput: () => { error.textContent = ""; } },
-    h("h2", {}, "Send money"),
+    h("h2", { class: "unseen" }, "Send money"),
+    h("div", { class: "modes", role: "group", "aria-label": "When to pay" }, modes),
     h("div", { class: "ask-amount" }, h("span", { "aria-hidden": "true" }, "$"), amount),
     h("div", { class: "chips", role: "group", "aria-label": "Amounts" }, ["10", "20", "50", "100"].map(pick)),
-    h("div", { class: "ask-to" }, h("span", { "aria-hidden": "true" }, "To"), to), people, error,
+    h("div", { class: "ask-to" }, h("span", { "aria-hidden": "true" }, "To"), to), what, people, error,
     h("button", { type: "submit", class: "wide" }, practice() ? "Put it in the mailbox" : "Write it in Gmail", icons.arrow()),
-    h("p", { class: "small soft" }, "Nothing moves until you approve it with your passkey. A Stellar address works too."));
+    hint);
+  choose(false);
 
   let following: { id?: string; asked?: Asked; seen: Set<string> } | undefined;
   const closed = new Set<string>();
@@ -189,9 +229,10 @@ export const account: Page = async ({ config, page, redraw }) => {
     following = undefined;
     amount.value = "";
     to.value = "";
+    terms.value = "";
     follow();
   };
-  const progress = follower(config.address, a.address, close, () => look());
+  const progress = follower(config.address, a.address, config.deadlines, close, () => look());
   const panel = h("section", { class: "card", tabindex: "-1" }, progress.node);
   const place = h("div", { class: "as-is" }, form);
   /** Shows the payment being followed. True when it has just finished. */
@@ -208,16 +249,18 @@ export const account: Page = async ({ config, page, redraw }) => {
       return false;
     }
     const r = a.activity.find((x) => x.id === following!.id);
+    const made = a.deals.find((x) => x.id === following!.id);
     if (!panel.isConnected) place.replaceChildren(panel);
-    progress.update(r, following.asked, !!r && a.waiting.some((g) => g.to === r.who));
-    const now = r?.status === "done" && finished !== r.id;
-    if (now) finished = r.id;
+    progress.update(made, r, following.asked, !!r && a.waiting.some((g) => g.to === r.who));
+    const now = (!!made || r?.status === "done") && finished !== following.id;
+    if (now) finished = following.id!;
     return now;
   };
 
   const balance = h("h1", { class: "balance" });
   const alarm = h("div", { class: "as-is" });
   const gifts = h("div", { class: "as-is" });
+  const deals = h("div", { class: "as-is" });
   const list = h("ul", { class: "list" });
   const none = h("p", { class: "soft none" }, "Your payments will show up here.");
   let rows: Set<string> | undefined;
@@ -231,9 +274,13 @@ export const account: Page = async ({ config, page, redraw }) => {
         await post(`/gifts/${g.number}`, await approve(await get(`/gifts/${g.number}`), "take back", number));
         await load();
       }, "quiet"))))]));
+    deals.replaceChildren(...(a.deals.length === 0 ? [] : [h("section", { class: "card" }, h("h2", {}, "Deals"), h("ul", { class: "list" }, a.deals.map((d) =>
+      h("li", { class: d.stage === 4 ? "off" : "" }, h("a", { href: link(`/deal/${d.id}`) }, face(d.who),
+        h("span", { class: "who" }, h("b", {}, d.terms || short(d.who)), h("span", { class: d.stage === 1 && !d.incoming ? "todo" : "" }, stageOf(d))),
+        h("span", { class: `amount${d.stage === 3 ? (d.incoming ? " in" : " gone") : ""}` }, `${d.stage === 3 ? (d.incoming ? "+" : "-") : ""}${d.amount}`))))))]));
     none.hidden = a.activity.length > 0;
     list.replaceChildren(...a.activity.map((r) => h("li", { class: `${r.returned || expired(r) || r.status === "failed" ? "off" : ""}${rows && !rows.has(r.id) ? " new" : ""}` },
-      h("a", { href: link(`/pay/${r.id}`) }, face(r.who),
+      h("a", { href: link(`/${r.kind === "hold" ? "approve" : "pay"}/${r.id}`) }, face(r.who),
         h("span", { class: "who" }, h("b", {}, ...named(r.who)), h("span", { class: r.status === "waiting" && r.ready && !expired(r) ? "todo" : "" }, state(r))),
         h("span", { class: `amount${r.incoming ? " in" : left(r) ? " gone" : ""}` }, `${r.incoming ? "+" : left(r) ? "-" : ""}${r.amount}`)))));
     rows = new Set(a.activity.map((r) => r.id));
@@ -265,7 +312,7 @@ export const account: Page = async ({ config, page, redraw }) => {
       }, "danger"))]));
   };
 
-  const live = ({ waiting, activity }: Live) => JSON.stringify([waiting, activity]);
+  const live = ({ waiting, activity, deals }: Live) => JSON.stringify([waiting, activity, deals]);
   let seen = "";
   let loaded = 0;
   /** Everything, with the balance as Stellar has it. */
@@ -320,7 +367,7 @@ export const account: Page = async ({ config, page, redraw }) => {
         balance,
         action("Add $50", "Adding…", async () => { await post("/account/add"); await load(); }, "white")),
       place),
-    h("div", { class: "account-side" }, gifts,
+    h("div", { class: "account-side" }, deals, gifts,
       h("section", { class: "card" }, h("h2", {}, "Activity"), none, list),
       h("details", { class: "card code" }, h("summary", {}, "Recovery code", h("i", { "aria-hidden": "true" })),
         h("p", { class: "small soft" }, "Keep it somewhere safe. It is the secret behind your private proofs, for using your money without this website."),

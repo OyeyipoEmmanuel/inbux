@@ -5,7 +5,8 @@ import { emailArgument, Refused, Unconfirmed, type Approval, type Inbux, type Re
 import { BadMail, mailboxOf, readMail, type KeyLookup, type SignedMail } from "./dkim.ts";
 import { letter, type Letter } from "./letters.ts";
 import type { Identity, Prover, Proven } from "./prover.ts";
-import type { Gift, Request, Store } from "./store.ts";
+import { saysDone, typed } from "./body.ts";
+import { STAGE, type Deal, type Gift, type Request, type Store } from "./store.ts";
 
 const HOUR = 60 * 60;
 const EMAILS_PER_HOUR = 20;
@@ -31,12 +32,17 @@ const REASONS: Record<number, string> = {
   15: "They have opened their account, so the money is theirs now.",
   12: "There is not enough money in your account.",
   18: "Money cannot be sent to that address.",
+  20: "There is no such deal.",
+  21: "That email is not a reply to the one that made the deal.",
+  22: "That email is not from the person the money is held for.",
+  23: "This deal has already moved on.",
+  24: "Please pick another deadline.",
 };
 /**
  * Refusals that no new approval can change. After any other, the request stays open:
  * otherwise a stranger with the link could cancel it by failing to approve it.
  */
-const FINAL = new Set([1, 2, 3, 4, 5, 7, 13, 18]);
+const FINAL = new Set([1, 2, 3, 4, 5, 7, 13, 18, 21]);
 
 /** Why a changed copy of a payment is refused. */
 const CHEAT_REASONS: Record<number, string> = {
@@ -45,6 +51,12 @@ const CHEAT_REASONS: Record<number, string> = {
   4: "The email is too old.",
   5: "This email was already used. Each one works once.",
 };
+export type Step = "release" | "object" | "refund";
+/** "5 Jan 2027, 18:00 UTC" */
+const date = (seconds: number) =>
+  `${new Date(seconds * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" })} UTC`;
+
+export type DealCheat = "stranger" | "elsewhere";
 export type Cheat = "amount" | "recipient" | "again";
 
 const packApproval = (a: Approval) =>
@@ -70,6 +82,8 @@ export interface Options {
   address: string;
   send: (letter: Letter) => Promise<unknown>;
   lookup?: KeyLookup;
+  /** The deadlines a deal can have, in seconds. */
+  deadlines?: number[];
 }
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -110,9 +124,20 @@ export class Service {
     if (many) return "ignored: too many emails, please wait an hour";
 
     const command = parse(mail.subject);
+    let deal: Deal | undefined;
+    if (!command && store.aboutDeal(mail.references)) {
+      // People talk in this conversation. Only a few words in it are meant for us.
+      deal = store.dealIn(mail.references);
+      if (!deal || sender !== deal.recipient) return "ignored: conversation";
+      if (!mail.whole) return "ignored: the text is not what Gmail signed";
+      if (!saysDone(typed(raw))) {
+        if (deal.stage === STAGE.working && store.hint(deal.id)) await this.hint(deal, mail.messageId);
+        return "ignored: conversation";
+      }
+    }
     const request: Request = {
       id: randomBytes(16).toString("hex"),
-      kind: command?.kind ?? "unknown",
+      kind: deal ? "reply" : command?.kind ?? "unknown",
       status: "waiting",
       digest: hex(mail.digest),
       sender,
@@ -126,7 +151,7 @@ export class Service {
       modulus: mail.modulus,
       time: mail.time,
       times: JSON.stringify({ signed: mail.time * 1000, checked: Date.now() }),
-      proof: null, tx: null, error: null, gift: null, approval: null, resources: null,
+      proof: null, tx: null, error: null, gift: null, approval: null, resources: null, deal: deal?.id ?? null,
     };
     return store.add(request) ? request : "ignored: seen before";
   }
@@ -155,7 +180,7 @@ export class Service {
       if (!known) console.error(e);
       const error = this.explain(e);
       store.update(request.id, { status: "failed", error });
-      await this.reply(request, "We could not do that", [error, "No money was moved."]);
+      await this.reply(request, "We could not do that", [error, ...(request.kind === "reply" ? [] : ["No money was moved."])]);
       return `failed: ${error}`;
     }
     return `${request.kind}: ${store.request(request.id)!.status}`;
@@ -168,6 +193,7 @@ export class Service {
       throw new Problem('Write the whole request in the subject, like this: Send $20 to name@gmail.com');
     }
     const account = await inbux.read("account", { id });
+    if (r.kind === "reply") return this.deliver(r, sender, !!account);
 
     if (r.kind === "open" || r.kind === "recover") {
       const passkey = store.passkey(r.subject.slice(-32).toLowerCase());
@@ -208,17 +234,24 @@ export class Service {
     if (account.balance < units) {
       throw new Problem(`You have ${dollars(account.balance)}, which is less than ${dollars(units)}.`);
     }
-    if (r.kind === "pay") {
+    if (r.kind === "pay" || r.kind === "hold") {
       const to = await prover.identify(r.recipient!, pepper);
       if (to.address === sender.address) throw new Problem("That is your own address.");
       r.recipient = to.address;
     }
     const proven =
-      r.kind === "pay"
+      r.kind !== "withdraw"
         ? await prover.prove("pay", Buffer.from(r.signed), pepper)
         : await prover.prove("own", Buffer.from(r.signed), sender.code);
     store.update(r.id, { proof: JSON.stringify(proven), recipient: r.recipient });
     store.mark(r.id, "proven");
+    if (r.kind === "hold") {
+      await this.reply(r, `Hold ${dollars(units)} for ${r.recipient}?`,
+        ["Pick a deadline and approve it with your fingerprint or face. The money is locked on Stellar, and they are paid once the work is done.",
+          "This request ends one hour after your email. If you did not ask for it, do nothing."],
+        { text: "Approve", url: `${url}/approve/${r.id}` });
+      return;
+    }
     await this.reply(r, `Send ${dollars(units)} to ${r.recipient}?`,
       ["Approve it with your fingerprint or face. The money does not move until you do.",
         "This request ends one hour after your email. If you did not ask for it, do nothing."],
@@ -230,8 +263,12 @@ export class Service {
   }
 
   /** The contract call that an approved request makes. */
-  callFor(r: Request, approval: Approval, to: Identity | undefined) {
+  callFor(r: Request, approval: Approval, to: Identity | undefined, time = 0) {
     const email = this.email(r, JSON.parse(r.proof!));
+    if (r.kind === "hold") {
+      const thread = Buffer.from(r.message_id.toLowerCase());
+      return { email, to: Buffer.from(to!.id, "hex"), amount: Buffer.from(r.amount!), thread, time: BigInt(time), approval };
+    }
     return r.kind === "pay"
       ? { email, to: Buffer.from(to!.id, "hex"), amount: Buffer.from(r.amount!), approval }
       : { email, subject: Buffer.from(r.subject.toLowerCase()), approval };
@@ -241,10 +278,10 @@ export class Service {
   view(id: string, reader?: string) {
     const { store } = this.o;
     const r = store.request(id);
-    if (!r?.units || (r.kind !== "pay" && r.kind !== "withdraw")) return;
+    if (!r?.units || !["pay", "withdraw", "hold"].includes(r.kind)) return;
     const { passphrase, contract, site } = this.o.inbux.deployment;
     return {
-      id, kind: r.kind, status: r.status, mine: r.sender === reader, from: r.sender, to: r.recipient, amount: dollars(BigInt(r.units!)),
+      id, kind: r.kind, terms: this.terms(r.subject), status: r.status, mine: r.sender === reader, from: r.sender, to: r.recipient, amount: dollars(BigInt(r.units!)),
       digest: r.digest, until: r.time + HOUR, now: now(), tx: r.tx, error: r.error, times: JSON.parse(r.times),
       ready: r.proof !== null, waiting: r.gift !== null && store.gift(r.gift)?.status === "waiting",
       // Whoever got the money may see this page too, and has no use for them.
@@ -253,16 +290,17 @@ export class Service {
   }
 
   /** Sends an approved request. The contract decides whether the approval is good. */
-  async approve(id: string, approval: Approval) {
+  async approve(id: string, approval: Approval, time?: unknown) {
     const { inbux, store, prover, pepper } = this.o;
     const r = store.request(id);
     if (!r?.proof) throw new Problem("There is no such request.");
+    if (r.kind === "hold" && !this.o.deadlines?.includes(time as number)) throw new Problem(REASONS[24]!);
     if (!store.claim(id, "waiting", "sending")) throw new Problem("This request was already handled.");
     store.update(id, { error: null });
     store.mark(id, "approved");
     try {
-      const to = r.kind === "pay" ? await prover.identify(r.recipient!, pepper) : undefined;
-      const sent = await inbux.call(r.kind, this.callFor(r, approval, to), (tx) => store.update(id, { tx }));
+      const to = r.kind !== "withdraw" ? await prover.identify(r.recipient!, pepper) : undefined;
+      const sent = await inbux.call(r.kind, this.callFor(r, approval, to, time as number), (tx) => store.update(id, { tx }));
       store.update(id, { approval: packApproval(approval) });
       await this.finish(r, sent);
     } catch (e) {
@@ -284,7 +322,7 @@ export class Service {
     const { store } = this.o;
     const unproven = store.unproven(now() - HOUR);
     for (const r of store.inStatus("sending")) {
-      if (r.kind === "pay" || r.kind === "withdraw") store.update(r.id, { status: r.tx ? "unconfirmed" : "waiting" });
+      if (["pay", "withdraw", "hold"].includes(r.kind)) store.update(r.id, { status: r.tx ? "unconfirmed" : "waiting" });
     }
     for (const r of unproven) await this.handle(r);
   }
@@ -298,6 +336,7 @@ export class Service {
       await this.settlePayments();
       await this.settleRecoveries();
       await this.settleGifts();
+      await this.settleDeals();
     } finally {
       this.settling = false;
     }
@@ -358,6 +397,7 @@ export class Service {
 
   private async finish(r: Request, result: Result) {
     const { store, url } = this.o;
+    if (r.kind === "hold") return this.held(r, result);
     const gift = result.value === undefined || result.value === null ? null : String(result.value);
     const resources = result.resources ? JSON.stringify(result.resources) : null;
     store.update(r.id, { status: "done", tx: result.hash, error: null, gift, resources });
@@ -413,6 +453,10 @@ export class Service {
   activity(address: string) {
     const { store } = this.o;
     return {
+      deals: store.dealsOf(address).map((d) => ({
+        id: d.id, stage: d.stage, until: d.until, incoming: d.recipient === address, terms: d.terms, amount: dollars(BigInt(d.units)),
+        who: d.recipient === address ? d.sender : d.recipient,
+      })),
       waiting: store.giftsFrom(address).map((g) => ({ number: g.number, to: g.recipient, amount: dollars(BigInt(g.units)) })),
       activity: store.activity(address).map((r) => ({
         id: r.id, kind: r.kind, incoming: r.recipient === address, status: r.status, amount: dollars(BigInt(r.units!)),
@@ -426,6 +470,171 @@ export class Service {
   awaited(address: string, subject: string, seconds: number) {
     this.expect();
     return { ...this.activity(address), stray: this.o.store.stray(subject, address, now() - Math.min(seconds, HOUR) - 5) };
+  }
+
+  private terms(subject: string) {
+    const command = parse(subject);
+    return command?.kind === "hold" ? command.terms : "";
+  }
+
+  /** The money is locked: remembers the deal and tells both people, in the thread that made it. */
+  private async held(r: Request, result: Result) {
+    const { inbux, store } = this.o;
+    const number = String(result.value);
+    const { until } = await inbux.read("deal", { number: BigInt(number) });
+    store.addDeal({
+      id: r.id, number, sender: r.sender, recipient: r.recipient!, units: r.units!, subject: r.subject, terms: this.terms(r.subject),
+      thread: r.message_id, stage: STAGE.working, until: Number(until), history: JSON.stringify([[STAGE.working, Date.now(), result.hash]]), hinted: 0,
+    });
+    store.update(r.id, { status: "done", tx: result.hash, error: null });
+    store.mark(r.id, "settled");
+    await this.tellDeal(store.deal(r.id)!);
+  }
+
+  /** Two emails about where a deal is now. Both people find them in the conversation that made it. */
+  private async tellDeal(d: Deal) {
+    const { store, url, inbux } = this.o;
+    const amount = dollars(BigInt(d.units));
+    const [what, end] = [d.terms ? ` for: ${d.terms}` : "", date(d.until)];
+    const see = { text: "See the deal", url: `${url}/deal/${d.id}` };
+    const days = inbux.deployment.delay >= 86_400 ? `${Math.round(inbux.deployment.delay / 86_400)} days` : `${Math.round(inbux.deployment.delay / 60)} minutes`;
+    const say = (to: string, other: string, title: string, lines: string[], button = see) =>
+      this.post(letter({ to, copyTo: other, subject: `Re: ${d.subject.slice(0, 200)}`, title, lines, button, replyTo: d.thread, plain: true }));
+    const payer = (title: string, lines: string[], button = see) => say(d.sender, d.recipient, title, lines, button);
+    const worker = (title: string, lines: string[], button = see) => say(d.recipient, d.sender, title, lines, button);
+    switch (d.stage) {
+      case STAGE.working: {
+        const known = store.credentialsOf(d.recipient).length > 0;
+        await payer(`${amount} is held for ${d.recipient}`, [
+          `If they have not delivered by ${end}, the money comes back to you by itself.`,
+          "When they reply that they are done, we ask you to look at it."]);
+        return worker(`${amount} is held for you`, [
+          `${d.sender} locked it on Stellar${what}`,
+          "When the work is done, reply to this email. Start with the word Done and attach the work. They get your reply too.",
+          `Do that before ${end}. They then have ${days} to look at it. If they say nothing, you are paid by itself.`,
+          ...(known ? [] : [`You need an account to be paid. Opening one takes about a minute: ${url}`])]);
+      }
+      case STAGE.delivered:
+        await payer(`${d.recipient} says it is done`, [
+          "Look at their reply. If it is what you asked for, pay them with your fingerprint or face.",
+          `If it is not, say so on the same page before ${end}. After that they are paid by itself.`], { ...see, text: "Pay or object" });
+        return worker("Your delivery counts", [`${d.sender} has until ${end} to look at it. If they say nothing, you are paid by itself.`]);
+      case STAGE.disputed:
+        await payer("The money stays locked", [`You objected. Nothing moves until you pay, or ${d.recipient} gives it back. Reply here to talk it over.`]);
+        return worker(`${d.sender} objected`, ["The money stays locked until they pay or you give it back. Reply here to talk it over."]);
+      case STAGE.paid:
+        await payer(`${amount} paid to ${d.recipient}`, ["The deal is finished."]);
+        return worker(`You have ${amount}`, [`${d.sender} paid you${what}`, "It is in your account."]);
+      case STAGE.returned:
+        await payer(`You have your ${amount} back`, ["The deal has ended. The money is in your account."]);
+        return worker(`${amount} went back to ${d.sender}`, ["The deal has ended."]);
+    }
+  }
+  private hint(d: Deal, replyTo: string) {
+    return this.post(letter({
+      to: d.recipient, subject: `Re: ${d.subject.slice(0, 200)}`, replyTo, copyTo: d.sender, plain: true, title: "Is it finished?",
+      lines: ["If this was your delivery, reply once more and start with the word Done. If you are still working, carry on: you will not get this message again."],
+    }));
+  }
+
+  /** Sends a worker's reply to the contract, which compares it with the email that made the deal. */
+  private async deliver(r: Request, sender: Identity, known: boolean): Promise<void> {
+    const { inbux, prover, store, url } = this.o;
+    const d = store.deal(r.deal!)!;
+    // Delivered before, but we may have missed it.
+    if (await this.sync(d, null)) return store.update(r.id, { status: "done" });
+    if (d.stage !== STAGE.working) throw new Problem(REASONS[23]!);
+    if (d.until < now()) throw new Problem(`The deadline was ${date(d.until)}.`);
+    if (!known) {
+      store.update(r.id, { status: "paused" });
+      return this.reply(r, "Open your account first", [
+        `${dollars(BigInt(d.units))} needs an account to go to. Opening one takes about a minute, and then your reply counts by itself.`,
+      ], { text: "Open your account", url });
+    }
+    const proven = await prover.prove("own", Buffer.from(r.signed), sender.code);
+    store.update(r.id, { status: "sending" });
+    const { hash } = await inbux.call("deliver", { email: this.email(r, proven), deal: BigInt(d.number) });
+    store.update(r.id, { status: "done", tx: hash });
+    await this.sync(d, hash);
+  }
+
+  /** Brings our copy of a deal up to date with Stellar. True if it had moved on; then both people hear of it. */
+  private async sync(d: Deal, tx: string | null): Promise<boolean> {
+    const { stage, until } = await this.o.inbux.read("deal", { number: BigInt(d.number) });
+    const moved = this.o.store.moveDeal(d.id, Number(stage), Number(until), tx);
+    if (moved) await this.tellDeal(this.o.store.deal(d.id)!);
+    return moved;
+  }
+
+  /** Does what time has decided. Anyone could do this. */
+  private async settleDeals() {
+    for (const d of this.o.store.dueDeals(now() - 5)) {
+      try {
+        const { hash } = await this.o.inbux.call("settle", { deal: BigInt(d.number) });
+        await this.sync(d, hash);
+      } catch (e) {
+        if (!(e instanceof Refused)) console.error(e);
+        // Perhaps it moved on without us. Anything else is tried again later.
+        else await this.sync(d, null);
+      }
+    }
+  }
+
+  /** What the deal's page shows. */
+  dealView(id: string, reader?: string) {
+    const d = this.o.store.deal(id);
+    if (!d) return;
+    const reply = this.o.store.replyTo(id);
+    return {
+      id, number: d.number, from: d.sender, to: d.recipient, amount: dollars(BigInt(d.units)), terms: d.terms, stage: d.stage, until: d.until, now: now(),
+      reading: d.stage === STAGE.working && !!reply && ["waiting", "sending"].includes(reply.status), paused: d.stage === STAGE.working && reply?.status === "paused",
+      review: this.o.inbux.deployment.delay, history: JSON.parse(d.history), role: reader === d.sender ? "payer" : reader === d.recipient ? "worker" : null,
+    };
+  }
+  /** What a passkey signs for a step of a deal. */
+  stepView(id: string, step: Step) {
+    const d = this.o.store.deal(id);
+    if (!d || d.stage >= STAGE.paid) throw new Problem(REASONS[d ? 23 : 20]!);
+    const { passphrase, contract, site } = this.o.inbux.deployment;
+    return { number: d.number, now: now(), credentials: this.o.store.credentialsOf(step === "refund" ? d.recipient : d.sender), passphrase, contract, site };
+  }
+  async step(id: string, step: Step, approval: Approval) {
+    this.stepView(id, step);
+    const d = this.o.store.deal(id)!;
+    try {
+      const { hash } = await this.o.inbux.call(step, { deal: BigInt(d.number), approval });
+      await this.sync(d, hash);
+      return { tx: hash };
+    } catch (e) {
+      if (!(e instanceof Refused)) console.error(e);
+      await this.sync(d, null).catch(() => {});
+      throw new Problem(e instanceof Refused && e.code === 7 ? "They have no account yet, so there is nowhere to pay." : this.explain(e));
+    }
+  }
+
+  get deadlines() {
+    return this.o.deadlines ?? [];
+  }
+
+  /**
+   * Sends a real, signed and proven email that does not belong to this deal to Stellar, to show
+   * that it is refused. Our own checks would stop it sooner; this goes past them.
+   */
+  async cheatDeal(id: string, raw: Buffer, how: DealCheat) {
+    const { inbux, store, prover, pepper } = this.o;
+    const d = store.deal(id)!;
+    if (d.stage !== STAGE.working) throw new Problem("You can try this until Joanne has delivered.");
+    const mail = await readMail(raw, this.o.lookup);
+    const sender = await prover.identify(mailboxOf(mail.from)!, pepper);
+    const proven = await prover.prove("own", mail.signed, sender.code);
+    const worker = Buffer.from((await prover.identify(d.recipient, pepper)).id, "hex");
+    const args = { email: emailArgument(proven, mail.signature, mail.modulus), deal: BigInt(d.number) };
+    const code = await inbux.resources("deliver", args).then(() => undefined, (e) => (e instanceof Refused ? e.code : undefined));
+    const { ok, hash } = await inbux.cheat("deliver", args, inbux.reads([["Deal", BigInt(d.number)], ["Account", worker]]));
+    return {
+      how, from: mailboxOf(mail.from), refused: !ok, tx: hash,
+      reason: ok ? "Stellar accepted it. That should never happen." : REASONS[code!] ?? "Stellar refused it.",
+    };
   }
 
   /** What the owner sees after signing in. */
@@ -519,6 +728,10 @@ export class Service {
       `To pay someone, email ${address} with a subject like: Send $20 to name@gmail.com`,
       `Keep this recovery code. With it you can use your money even if Inbux disappears: ${sender.code}`,
     ], { text: "Open Inbux", url });
+    for (const waiting of store.paused(sender.address)) {
+      store.update(waiting.id, { status: "waiting" });
+      this.handle(waiting).catch(console.error);
+    }
   }
 
   private async recovering(r: Request, id: Buffer, code: string) {

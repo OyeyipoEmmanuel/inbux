@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const ROOT = join(import.meta.dirname, "../..");
+/** The proving keys. A contract works only with the keys it was made with, so new proofs get a new folder. */
+export const KEYS = "keys/2";
 
 export const sha256 = (...parts: (Uint8Array | string)[]) => {
   const h = createHash("sha256");

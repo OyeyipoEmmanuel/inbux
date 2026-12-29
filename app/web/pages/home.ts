@@ -13,14 +13,27 @@ const COMPARED = [
   ["If they are not ready", "You wait until they are", "The money waits for them, and you can take it back"],
   ["If you lose your phone", "Only the 12 words bring it back", "One email and a new passkey"],
 ] as const;
+/** One deal, as the conversation that makes it. */
+const TALK = [
+  ["maria", "Hold $200 for joanne@gmail.com: logo", "The money is locked on Stellar", icons.lock],
+  ["joanne", "Done! The logo is attached.", "Her reply is the delivery", icons.mail],
+  ["maria", "Pay", "One fingerprint, and Joanne has it", icons.done],
+] as const;
+const PROMISES = [
+  ["If the work never comes", "The money goes back to Maria after the deadline."],
+  ["If Maria goes silent", "Joanne is paid after 7 days, without asking anyone."],
+  ["If they disagree", "The money stays locked until one of them gives in. We cannot decide or take it."],
+] as const;
 /** What a cheat tries, and what the contract answers. */
 const CHEATS = [
   ["Change $20 to $2,000", "The email says something else"],
   ["Send it to a thief", "The email says something else"],
   ["Pay it twice", "This email was already used"],
+  ["Deliver with a reply from another conversation", "Not a reply to the email that made the deal"],
 ] as const;
 const QUESTIONS = [
   ["Is this real money?", "Not yet. Inbux runs on Stellar’s test network, with test dollars. Every new account gets $50 to try it."],
+  ["What if we disagree about the work?", "Object within 7 days and the money stays locked until you pay or the other person gives it back. The contract can see that a reply came, not whether the work is good."],
   ["Can Inbux read my inbox?", "No. We only see the emails you send to us, and we never ask for your Gmail password."],
   ["What if they never open an account?", "The money waits for them. Until they open one, you can take it back."],
   ["What if someone gets into my Gmail?", "They still need your fingerprint or face to pay anyone. If they ask for a new passkey, it takes 7 days. We warn you, and your current passkey can cancel it."],
@@ -71,6 +84,14 @@ export const home: Page = ({ config, page, shown }) => {
         h("div", { class: "story-text" }, h("h2", { class: "title" }, "Three steps, one email"),
           h("ol", { class: "steps" }, steps.map((s) => h("li", { class: "step on" }, h("h3", {}, s.title), h("p", {}, s.text))))),
         phone(steps.map((s) => s.screen)))),
+
+    h("section", { class: "deals", id: "deals" },
+      h("div", { class: "head" }, title("Agree on a job by replying to an email"),
+        h("p", { class: "lead" }, "Lock the money first, pay when the work is done. The contract checks that the reply comes from the right person, to that exact email."),
+        h("div", { class: "row" }, h("a", { class: "button big", href: "/practice" }, "Try both sides"))),
+      h("ol", { class: "talk", "data-rise": true }, TALK.map(([who, says, means, sign]) =>
+        h("li", { class: who === "joanne" ? "other" : "" }, face(who), h("div", {}, h("p", { class: "talk-says" }, says), h("p", { class: "talk-means" }, sign(), means))))),
+      h("div", { class: "promises", "data-rise": true }, PROMISES.map(([when, then]) => h("article", {}, h("h3", {}, when), h("p", { class: "soft" }, then))))),
 
     h("section", { class: "features" },
       h("div", { class: "head" }, title("Built for paying people, not wallets"),
@@ -126,7 +147,7 @@ export const home: Page = ({ config, page, shown }) => {
         h("div", { class: "row" }, h("a", { class: "button big white", href: start.href }, start.text), h("a", { class: "button big clear", href: "/account" }, "Sign in"))),
       h("nav", { "aria-label": "Footer" },
         h("a", { class: "brand", href: "/" }, icons.logo(), "Inbux"),
-        h("div", {}, h("h3", {}, "Product"), h("a", { href: "#how" }, "How it works"), h("a", { href: "#safety" }, "Security"), h("a", { href: "#cheat" }, "Try to cheat"), h("a", { href: "/practice" }, "Practice mode")),
+        h("div", {}, h("h3", {}, "Product"), h("a", { href: "#how" }, "How it works"), h("a", { href: "#deals" }, "Deals"), h("a", { href: "#safety" }, "Security"), h("a", { href: "#cheat" }, "Try to cheat"), h("a", { href: "/practice" }, "Practice mode")),
         h("div", {}, h("h3", {}, "Account"), h("a", { href: start.href }, start.text), h("a", { href: "/account" }, "Sign in"), h("a", { href: "/recover" }, "Lost my passkey"))),
       h("p", { class: "foot-end" }, "Inbux runs on Stellar’s test network. No real money is used."),
       h("div", { class: "word", "aria-hidden": "true" }, [..."inbux"].map((c) => h("span", {}, h("i", {}, c))))));

@@ -1,6 +1,7 @@
 /** One payment, from the email to Stellar: approve it, watch it happen, then try to cheat. */
 import { get, link, post, practice, Refusal } from "../api.ts";
-import type { Page } from "../app.ts";
+import { go, type Page } from "../app.ts";
+import { deadline, held } from "../deals.ts";
 import { mark, type State } from "../journey.ts";
 import { approve, fromHex, type ToApprove } from "../passkey.ts";
 import { tell } from "../share.ts";
@@ -8,7 +9,8 @@ import { action, explorer, h, icons, receipt, repeat } from "../ui.ts";
 
 interface Request extends ToApprove {
   id: string;
-  kind: "pay" | "withdraw";
+  kind: "pay" | "withdraw" | "hold";
+  terms: string;
   status: "waiting" | "sending" | "unconfirmed" | "done" | "failed";
   /** The reader is signed in as the payer. */
   mine: boolean;
@@ -43,7 +45,8 @@ function checks(r: Request) {
       time ? h("time", {}, clock(time)) : null))));
 }
 
-export const request: Page = ({ page, id }) => {
+export const request: Page = ({ config, page, id }) => {
+  const due = deadline(config.deadlines);
   const root = h("div", { class: "stack narrow" }, h("p", { role: "status" }, "Loading…"));
   /** Stays the same ring from sending to sent, so it can become the check. */
   const top = mark("busy");
@@ -76,24 +79,27 @@ export const request: Page = ({ page, id }) => {
       r.status === "done" ? `${r.amount} sent`
       : r.status === "failed" ? "This did not go through"
       : expired ? "This request has expired"
-      : r.status === "waiting" ? `Send ${r.amount}?`
-      : "Sending…";
+      : r.status === "waiting" ? `${r.kind === "hold" ? "Hold" : "Send"} ${r.amount}?`
+      : r.kind === "hold" ? "Locking it…" : "Sending…";
     const preparing = r.status === "waiting" && !expired && !r.ready;
     const sign: State | false = r.status === "done" ? "done" : r.status === "failed" || expired ? "bad" : preparing || r.status !== "waiting" ? "busy" : false;
     if (sign) top.setAttribute("data-state", sign);
     root.replaceChildren(...[
       h("div", { class: "status-top" }, sign && top, h("h1", { "aria-live": "polite" }, title)),
       preparing && h("p", { class: "soft" }, "Getting it ready to approve. We are making the private proof, which takes about 20 seconds."),
-      receipt({ from: r.from, to: r.to, amount: r.amount, settled: r.status === "done" ? r.times.settled : undefined, fresh }),
+      receipt({ from: r.from, to: r.to, amount: r.amount, terms: r.terms, state: r.kind === "hold" ? "Not held" : "Not sent", settled: r.status === "done" ? r.times.settled : undefined, fresh }),
       r.error && r.status !== "done" && h("p", { class: "error" }, r.error),
       expired && h("p", {}, "No money was moved. Send a new email to try again."),
       r.status === "waiting" && !expired && r.ready && h("div", { class: "stack tight" },
+        r.kind === "hold" && h("p", { class: "soft" }, `${r.to} is paid when they reply that the work is done and you agree. If they miss the deadline, the money comes back to you.`),
+        r.kind === "hold" && due.node,
         action("Approve with my passkey", "Waiting for you…", async () => {
           // Fresh, because the approval's time limit starts at the server's clock.
           r = await get(`/requests/${id}`);
-          const approval = await approve(r, r.kind, fromHex(r.digest));
+          const time = due.seconds();
+          const approval = await approve(r, r.kind, r.kind === "hold" ? held(r.digest, time) : fromHex(r.digest));
           setTimeout(look, 300);
-          await post(`/requests/${id}/approve`, approval);
+          await post(`/requests/${id}/approve`, { ...approval, time });
           approved = true;
           await look();
         }, "wide"),
@@ -113,6 +119,10 @@ export const request: Page = ({ page, id }) => {
   };
   const look = async (): Promise<number | null> => {
     r = await get<Request>(`/requests/${id}`);
+    if (r.kind === "hold" && r.status === "done" && !page.aborted) {
+      go(link(`/deal/${id}`));
+      return null;
+    }
     const expired = r.now > r.until;
     const now = JSON.stringify([r.status, r.ready, r.times, r.error, r.waiting, r.tx, expired, r.mine || approved]);
     // Keep the button's own "waiting" state while the passkey prompt is open.

@@ -2,6 +2,7 @@
 export type Command =
   | { kind: "open" | "recover"; code: string }
   | { kind: "pay"; amount: string; units: bigint; to: string }
+  | { kind: "hold"; amount: string; units: bigint; to: string; terms: string }
   | { kind: "withdraw"; amount: string; units: bigint; to: string };
 
 const UNIT = 7;
@@ -23,6 +24,13 @@ export function parse(subject: string): Command | undefined {
   const text = subject.toLowerCase();
   const account = /^(open|recover) account ([0-9a-f]{32})$/.exec(text);
   if (account) return { kind: account[1] as "open" | "recover", code: account[2]! };
+  const hold = /^hold (\S+)(?: usdc)? for ([^@\s]+@gmail\.com)(?::(.*))?$/.exec(text);
+  if (hold) {
+    const [, amount, to, terms = ""] = hold as unknown as [string, string, string, string?];
+    const n = units(amount);
+    // Cut from the original, so that it keeps its capitals.
+    return n ? { kind: "hold", amount, units: n, to, terms: subject.slice(subject.length - terms.length).trim() } : undefined;
+  }
   const send = /^send (\S+)(?: usdc)? to (\S+)$/.exec(text);
   if (!send) return;
   const [, amount, to] = send as unknown as [string, string, string];

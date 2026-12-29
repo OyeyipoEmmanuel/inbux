@@ -1,6 +1,6 @@
 /** Builds, sends and reads calls to the Inbux contract. */
 import {
-  Address, BASE_FEE, Contract, Keypair, Operation, TransactionBuilder, contract, rpc, xdr, type Transaction,
+  Address, BASE_FEE, Contract, Keypair, Operation, SorobanDataBuilder, TransactionBuilder, contract, nativeToScVal, rpc, xdr, type Transaction,
 } from "@stellar/stellar-sdk";
 import { sha256, type Deployment } from "./files.ts";
 import type { Proven } from "./prover.ts";
@@ -149,7 +149,10 @@ export class Inbux {
   readonly sender: Sender;
   readonly deployment: Deployment;
   private spec: contract.Spec;
-  constructor(sender: Sender, deployment: Deployment, spec: contract.Spec) {
+  /** Hash of the contract's code. */
+  private code: Buffer;
+  constructor(sender: Sender, deployment: Deployment, spec: contract.Spec, code: Buffer) {
+    this.code = code;
     this.sender = sender;
     this.deployment = deployment;
     this.spec = spec;
@@ -158,7 +161,7 @@ export class Inbux {
   /** Contracts that share a paying account must share its `sender` too. */
   static async connect(deployment: Deployment, keypair: Keypair, sender = new Sender(deployment.rpc, deployment.passphrase, keypair)) {
     const wasm = await sender.server.getContractWasmByContractId(deployment.contract);
-    return new Inbux(sender, deployment, await contract.Spec.fromWasm(wasm));
+    return new Inbux(sender, deployment, await contract.Spec.fromWasm(wasm), sha256(wasm));
   }
 
   operation(name: string, args: object) {
@@ -209,6 +212,23 @@ export class Inbux {
         .build();
       return this.sender.submit(tx);
     });
+  }
+
+  /** What a call needs that only reads these entries, for one that Stellar's tools refuse to plan. */
+  reads(entries: [string, bigint | Buffer][]): Resources {
+    const contract = new Address(this.deployment.contract).toScAddress();
+    const key = ([name, id]: [string, bigint | Buffer]) =>
+      xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({
+        contract, durability: xdr.ContractDataDurability.persistent,
+        key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(name), typeof id === "bigint" ? nativeToScVal(id, { type: "u64" }) : xdr.ScVal.scvBytes(id)]),
+      }));
+    const code = xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash: this.code as any }));
+    const data = new SorobanDataBuilder()
+      .setReadOnly([new Contract(this.deployment.contract).getFootprint(), code, ...entries.map(key)])
+      .setResources(60_000_000, 0, 0)
+      .setResourceFee(2_000_000)
+      .build();
+    return { fee: String(Number(BASE_FEE) + 2_000_000), data: data.toXDR("base64") };
   }
 
   /** What a passkey must sign to approve `action` on `subject`. See contracts/inbux/src/passkey.rs. */
