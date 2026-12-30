@@ -2,7 +2,7 @@
   "network": "testnet",
   "rpc": "https://soroban-testnet.stellar.org",
   "passphrase": "Test SDF Network ; September 2015",
-  "contract": "CAALBJWFJAZBRBYHOFDOOKACKCUDNNLCTUQRPVRDZF6WXNP5T75KDKK2",
+  "contract": "CA5T2XKFFSEX4BGIF4O64PIV6RGD5V3TVJSKIWVXNG5GJVB3GXYNTK5W",
   "token": "CC4MHTX5FA5ZHCGWICZ3Y46AV72QISKWQFRJBPLT3GNTLWGETLO2FDHE",
   "site": "useinbux.vercel.app",
   "delay": 120,

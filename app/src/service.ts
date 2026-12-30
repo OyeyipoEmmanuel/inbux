@@ -53,10 +53,13 @@ const CHEAT_REASONS: Record<number, string> = {
   4: "The email is too old.",
   5: "This email was already used. Each one works once.",
 };
-export type Step = "release" | "object" | "refund";
-/** "5 Jan 2027, 18:00 UTC" */
-const date = (seconds: number) =>
-  `${new Date(seconds * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC" })} UTC`;
+export type Step = "release" | "object" | "refund" | "more_time";
+/** "5 Jan 2027, 19:00 (Lagos time)" */
+export function date(seconds: number, zone = "UTC") {
+  const text = new Date(seconds * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: zone });
+  const place = zone.split("/").at(-1)!.replaceAll("_", " ");
+  return zone.includes("/") && !zone.startsWith("Etc/") ? `${text} (${place} time)` : `${text} (${zone.replace("Etc/", "")})`;
+}
 
 export type DealCheat = "stranger" | "elsewhere";
 export type Cheat = "amount" | "recipient" | "again";
@@ -248,8 +251,9 @@ export class Service {
     store.update(r.id, { proof: JSON.stringify(proven), recipient: r.recipient });
     store.mark(r.id, "proven");
     if (r.kind === "hold") {
+      const planned = store.planned(r.sender, r.subject);
       await this.reply(r, `Hold ${dollars(units)} for ${r.recipient}?`,
-        ["Pick a deadline and approve it with your fingerprint or face. The money is locked on Stellar, and they are paid once the work is done.",
+        [`${planned ? `They have until ${this.date(planned, r.sender)} to deliver. Approve it` : "Pick a deadline and approve it"} with your fingerprint or face. The money is locked on Stellar, and they are paid once the work is done.`,
           "This request ends one hour after your email. If you did not ask for it, do nothing."],
         { text: "Approve", url: `${url}/approve/${r.id}` });
       return;
@@ -258,6 +262,18 @@ export class Service {
       ["Approve it with your fingerprint or face. The money does not move until you do.",
         "This request ends one hour after your email. If you did not ask for it, do nothing."],
       { text: "Approve", url: `${url}/approve/${r.id}` });
+  }
+
+  /** A time as the clock of the first of these people shows it. We may not know where someone new lives. */
+  private date(seconds: number, ...people: string[]) {
+    return date(seconds, people.map((p) => this.o.store.zoneOf(p)).find((zone) => zone));
+  }
+  /** The payer picked this deadline while writing the email. The approval still decides. */
+  plan(sender: string, subject: unknown, until: unknown) {
+    if (typeof subject !== "string" || parse(subject)?.kind !== "hold" || subject.length > 200) throw new Problem("That is not a deal.");
+    if (!Number.isInteger(until) || (until as number) <= now() || (until as number) > now() + LONGEST_DEAL) throw new Problem(REASONS[24]!);
+    this.o.store.plan(sender, subject, until as number);
+    return {};
   }
 
   private email(r: Request, proven: Proven) {
@@ -286,6 +302,7 @@ export class Service {
       id, kind: r.kind, terms: this.terms(r.subject), status: r.status, mine: r.sender === reader, from: r.sender, to: r.recipient, amount: dollars(BigInt(r.units!)),
       digest: r.digest, until: r.time + HOUR, now: now(), tx: r.tx, error: r.error, times: JSON.parse(r.times),
       ready: r.proof !== null, waiting: r.gift !== null && store.gift(r.gift)?.status === "waiting",
+      deadline: r.kind === "hold" ? store.planned(r.sender, r.subject) : null,
       // Whoever got the money may see this page too, and has no use for them.
       credentials: r.status === "waiting" ? store.credentialsOf(r.sender) : [], passphrase, contract, site,
     };
@@ -463,6 +480,7 @@ export class Service {
       activity: store.activity(address).map((r) => ({
         id: r.id, kind: r.kind, incoming: r.recipient === address, status: r.status, amount: dollars(BigInt(r.units!)),
         who: r.recipient === address ? r.sender : r.recipient, time: r.time, ready: r.proof !== null, error: r.error,
+        deadline: r.kind === "hold" ? store.planned(r.sender, r.subject) : null,
         returned: r.gift !== null && store.gift(r.gift)?.status === "returned",
       })),
     };
@@ -497,7 +515,8 @@ export class Service {
   private async tellDeal(d: Deal) {
     const { store, url, inbux } = this.o;
     const amount = dollars(BigInt(d.units));
-    const [what, end] = [d.terms ? ` for: ${d.terms}` : "", date(d.until)];
+    const what = d.terms ? ` for: ${d.terms}` : "";
+    const [payerEnd, workerEnd] = [this.date(d.until, d.sender, d.recipient), this.date(d.until, d.recipient, d.sender)];
     const see = { text: "See the deal", url: `${url}/deal/${d.id}` };
     const days = inbux.deployment.delay >= 86_400 ? `${Math.round(inbux.deployment.delay / 86_400)} days` : `${Math.round(inbux.deployment.delay / 60)} minutes`;
     const say = (to: string, other: string, title: string, lines: string[], button = see) =>
@@ -507,20 +526,25 @@ export class Service {
     switch (d.stage) {
       case STAGE.working: {
         const known = store.credentialsOf(d.recipient).length > 0;
+        if (JSON.parse(d.history).length > 1) {
+          await payer(`${d.recipient} has more time`, [`The new deadline is ${payerEnd}. If they have not delivered by then, the money comes back to you by itself.`]);
+          return worker("You have more time", [`${d.sender} moved the deadline to ${workerEnd}. ${amount} stays locked for you until then.`,
+            "When the work is done, reply to this email. Start with the word Done and attach the work."]);
+        }
         await payer(`${amount} is held for ${d.recipient}`, [
-          `If they have not delivered by ${end}, the money comes back to you by itself.`,
+          `If they have not delivered by ${payerEnd}, the money comes back to you by itself.`,
           "When they reply that they are done, we ask you to look at it."]);
         return worker(`${amount} is held for you`, [
           `${d.sender} locked it on Stellar${what}`,
           "When the work is done, reply to this email. Start with the word Done and attach the work. They get your reply too.",
-          `Do that before ${end}. They then have ${days} to look at it. If they say nothing, you are paid by itself.`,
+          `Do that before ${workerEnd}. They then have ${days} to look at it. If they say nothing, you are paid by itself.`,
           ...(known ? [] : [`You need an account to be paid. Opening one takes about a minute: ${url}`])]);
       }
       case STAGE.delivered:
         await payer(`${d.recipient} says it is done`, [
           "Look at their reply. If it is what you asked for, pay them with your fingerprint or face.",
-          `If it is not, say so on the same page before ${end}. After that they are paid by itself.`], { ...see, text: "Pay or object" });
-        return worker("Your delivery counts", [`${d.sender} has until ${end} to look at it. If they say nothing, you are paid by itself.`]);
+          `If it is not, say so on the same page before ${payerEnd}. After that they are paid by itself.`], { ...see, text: "Pay or object" });
+        return worker("Your delivery counts", [`${d.sender} has until ${workerEnd} to look at it. If they say nothing, you are paid by itself.`]);
       case STAGE.disputed:
         await payer("The money stays locked", [`You objected. Nothing moves until you pay, or ${d.recipient} gives it back. Reply here to talk it over.`]);
         return worker(`${d.sender} objected`, ["The money stays locked until they pay or you give it back. Reply here to talk it over."]);
@@ -546,7 +570,7 @@ export class Service {
     // Delivered before, but we may have missed it.
     if (await this.sync(d, null)) return store.update(r.id, { status: "done" });
     if (d.stage !== STAGE.working) throw new Problem(REASONS[23]!);
-    if (d.until < now()) throw new Problem(`The deadline was ${date(d.until)}.`);
+    if (d.until < now()) throw new Problem(`The deadline was ${this.date(d.until, d.recipient, d.sender)}.`);
     if (!known) {
       store.update(r.id, { status: "paused" });
       return this.reply(r, "Open your account first", [
@@ -600,11 +624,16 @@ export class Service {
     const { passphrase, contract, site } = this.o.inbux.deployment;
     return { number: d.number, now: now(), credentials: this.o.store.credentialsOf(step === "refund" ? d.recipient : d.sender), passphrase, contract, site };
   }
-  async step(id: string, step: Step, approval: Approval) {
+  async step(id: string, step: Step, approval: Approval, until?: unknown) {
     this.stepView(id, step);
     const d = this.o.store.deal(id)!;
+    if (step === "more_time") {
+      if (d.stage !== STAGE.working || d.until < now()) throw new Problem("The deadline has passed, or the work is here already.");
+      if (!Number.isInteger(until) || (until as number) <= d.until) throw new Problem("Pick a later deadline than the one you have.");
+      if ((until as number) > now() + LONGEST_DEAL) throw new Problem("Pick a deadline within 90 days.");
+    }
     try {
-      const { hash } = await this.o.inbux.call(step, { deal: BigInt(d.number), approval });
+      const { hash } = await this.o.inbux.call(step, { deal: BigInt(d.number), ...(step === "more_time" && { until: BigInt(until as number) }), approval });
       await this.sync(d, hash);
       return { tx: hash };
     } catch (e) {
@@ -740,7 +769,7 @@ export class Service {
     const recovery = await this.o.inbux.read("recovery", { id });
     this.o.store.addRecovery(r.sender, code, Number(recovery.ready_at));
     await this.reply(r, "A new passkey was requested", [
-      `It takes over on ${new Date(Number(recovery.ready_at) * 1000).toUTCString()}.`,
+      `It takes over on ${this.date(Number(recovery.ready_at), r.sender)}.`,
       "If this was not you, sign in with your current passkey and cancel it before then. Someone else may be in your Gmail, so change its password too.",
     ], { text: "See my account", url: `${this.o.url}/account` });
   }

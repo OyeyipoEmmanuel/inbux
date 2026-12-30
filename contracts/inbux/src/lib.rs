@@ -366,6 +366,26 @@ impl Inbux {
         Ok(number)
     }
 
+    /// The payer gives the worker longer. A deadline only ever moves later, and only while
+    /// it has not passed, so nobody can cut the time that was agreed.
+    pub fn more_time(e: Env, deal: u64, until: u64, approval: Approval) -> Result<(), Error> {
+        let number = deal;
+        let mut deal = open_deal(&e, number)?;
+        let now = e.ledger().timestamp();
+        if deal.stage != Stage::Working || now > deal.until {
+            return Err(Error::WrongStage);
+        }
+        if until <= deal.until || until > now + LONGEST_DEAL {
+            return Err(Error::BadDeadline);
+        }
+        let mut subject = [0; 16];
+        subject[..8].copy_from_slice(&number.to_be_bytes());
+        subject[8..].copy_from_slice(&until.to_be_bytes());
+        agree(&e, &deal.from, b"more time", &subject, &approval)?;
+        change(&e, number, &mut deal, Stage::Working, until);
+        Ok(())
+    }
+
     /// The worker's reply says the work is done. Only an email from them, signed by Gmail,
     /// that answers the one that made the deal can do this. The payer then has as long as
     /// a recovery takes to object; after that the money is paid by itself.
@@ -397,7 +417,7 @@ impl Inbux {
     pub fn release(e: Env, deal: u64, approval: Approval) -> Result<(), Error> {
         let number = deal;
         let deal = open_deal(&e, number)?;
-        agree(&e, &deal.from, b"release", number, &approval)?;
+        agree(&e, &deal.from, b"release", &number.to_be_bytes(), &approval)?;
         finish_deal(&e, number, deal, Stage::Paid)
     }
 
@@ -409,7 +429,7 @@ impl Inbux {
         if deal.stage != Stage::Delivered || e.ledger().timestamp() >= deal.until {
             return Err(Error::WrongStage);
         }
-        agree(&e, &deal.from, b"object", number, &approval)?;
+        agree(&e, &deal.from, b"object", &number.to_be_bytes(), &approval)?;
         change(&e, number, &mut deal, Stage::Disputed, 0);
         Ok(())
     }
@@ -418,7 +438,7 @@ impl Inbux {
     pub fn refund(e: Env, deal: u64, approval: Approval) -> Result<(), Error> {
         let number = deal;
         let deal = open_deal(&e, number)?;
-        agree(&e, &deal.to, b"refund", number, &approval)?;
+        agree(&e, &deal.to, b"refund", &number.to_be_bytes(), &approval)?;
         finish_deal(&e, number, deal, Stage::Returned)
     }
 
@@ -582,8 +602,8 @@ fn finish_deal(e: &Env, number: u64, mut deal: Deal, stage: Stage) -> Result<(),
     credit(e, &owner, deal.amount)
 }
 /// The passkey of `id` must approve this step of this deal.
-fn agree(e: &Env, id: &BytesN<32>, name: &[u8], deal: u64, approval: &Approval) -> Result<(), Error> {
-    let action = action(e, name, &deal.to_be_bytes());
+fn agree(e: &Env, id: &BytesN<32>, name: &[u8], subject: &[u8], approval: &Approval) -> Result<(), Error> {
+    let action = action(e, name, subject);
     passkey::check(e, &account(e, id)?.passkey, &setup(e).site, &action, approval)
 }
 

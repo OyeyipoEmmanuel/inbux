@@ -1,4 +1,4 @@
-import { box, get, link, post, practice } from "../api.ts";
+import { box, get, link, post, practice, zone } from "../api.ts";
 import type { Page } from "../app.ts";
 import { go } from "../app.ts";
 import { compose, otherWay, waiting } from "../compose.ts";
@@ -9,7 +9,7 @@ import { action, h, icons, lines, repeat } from "../ui.ts";
 export function signInButton(label = "Sign in", style = "quiet") {
   return action(label, "Waiting for you…", async () => {
     const { challenge } = await post("/challenge");
-    await post("/session", await signIn(challenge));
+    await post("/session", { ...(await signIn(challenge)), zone: zone() });
     go(link("/account"));
   }, style);
 }
@@ -52,7 +52,7 @@ const steps = (kind: Kind): Page => ({ config, page, redraw }) => {
     const start = action(kind === "open" ? "Create my passkey" : "Create a new passkey", "Waiting for you…", async () => {
       const address = practice() ? (await get(`/box/${box()}`)).you : input.value.trim().toLowerCase();
       if (!/^[^@\s]+@gmail\.com$/.test(address)) throw new Error("Please enter a Gmail address. Only Gmail works for now.");
-      const subject = (await post(`/passkeys`, await create(address)))[kind];
+      const subject = (await post(`/passkeys`, { ...(await create(address)), zone: zone() }))[kind];
       sessionStorage.setItem(key, JSON.stringify({ subject, address }));
       redraw();
       if (practice()) compose(config.address, subject);

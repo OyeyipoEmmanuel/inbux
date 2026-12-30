@@ -228,6 +228,8 @@ main > div { container-type: inline-size; }
 .ask-to { display: flex; align-items: center; gap: 14px; border-bottom: 1px solid #868d9a; }
 .ask-to span { color: var(--soft); }
 .ask-to[hidden] { display: none; }
+.ask-to input { min-width: 0; }
+input::-webkit-date-and-time-value { text-align: left; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { min-width: 0; max-width: 100%; min-height: 40px; padding: 0 15px; background: #fff; border-color: var(--line); color: var(--ink); font-size: 0.92rem; font-variant-numeric: tabular-nums; }
 .who-chip { padding-left: 6px; }
@@ -575,8 +577,8 @@ details[open] > summary i { rotate: 45deg; }
   .home > section { padding-inline: 20px; }
   .bar { padding: 8px 16px; }
   .menu { padding-inline: 16px; }
-  .bar-end > .button { padding: 0 14px; white-space: nowrap; }
-  .landing .sign { display: none; }
+  .bar-end > .button { display: none; }
+  .bar-end > .sign { display: inline-flex; align-items: center; min-height: 42px; padding: 0 18px; border-radius: 99px; background: var(--ink); color: #fff; font-weight: 550; white-space: nowrap; }
   .mail { margin-inline: -8px; padding-inline: 20px; }
   .mail-end button, .mail .modes { width: 100%; }
   .mail .modes button { padding-inline: 8px; }
@@ -601,4 +603,3 @@ details[open] > summary i { rotate: 45deg; }
   .checks li { grid-template-columns: 28px 1fr; }
   .checks time { grid-column: 2; }
 }
-@media (max-width: 360px) { .bar-end .sign:not(:only-child) { display: none; } }

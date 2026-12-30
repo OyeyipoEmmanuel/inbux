@@ -32,8 +32,8 @@ Making the private proof takes about 20 seconds on our small server. Once you ap
 
 | What | Where |
 |---|---|
-| Contract for real Gmail | [`CCSVYJCS4GACKMIN4ZTQ3IIB6WW6XKKUQHEPF6XASJCJIT52LL6SORPV`](https://stellar.expert/explorer/testnet/contract/CCSVYJCS4GACKMIN4ZTQ3IIB6WW6XKKUQHEPF6XASJCJIT52LL6SORPV) |
-| Contract for practice mode (same code, accepts only our stand-in's signature) | [`CAALBJWFJAZBRBYHOFDOOKACKCUDNNLCTUQRPVRDZF6WXNP5T75KDKK2`](https://stellar.expert/explorer/testnet/contract/CAALBJWFJAZBRBYHOFDOOKACKCUDNNLCTUQRPVRDZF6WXNP5T75KDKK2) |
+| Contract for real Gmail | [`CCHFBQFXSCXD6WQ4K4QTG4WROD7X4OTP24IYZBPV6KOOBG7I6475IQA3`](https://stellar.expert/explorer/testnet/contract/CCHFBQFXSCXD6WQ4K4QTG4WROD7X4OTP24IYZBPV6KOOBG7I6475IQA3) |
+| Contract for practice mode (same code, accepts only our stand-in's signature) | [`CA5T2XKFFSEX4BGIF4O64PIV6RGD5V3TVJSKIWVXNG5GJVB3GXYNTK5W`](https://stellar.expert/explorer/testnet/contract/CA5T2XKFFSEX4BGIF4O64PIV6RGD5V3TVJSKIWVXNG5GJVB3GXYNTK5W) |
 | An account opened by a **real Gmail message** | [`3d247cfa…1b940`](https://stellar.expert/explorer/testnet/tx/3d247cface7df361d687f523da81277ea38c5c5f239bebfb1fe9f736fd41b940) |
 | $20 paid by a **real Gmail message** and a real passkey | [`eb7b3d12…08e26`](https://stellar.expert/explorer/testnet/tx/eb7b3d123a284a9faea791864ab6a8dcf0ea8a813b1a1d806dded99c92908e26) |
 | Refused: $20 changed to $2,000 | [`333bbbfa…e0892`](https://stellar.expert/explorer/testnet/tx/333bbbfa64380040c44a7e1e2572cd972a9ca38cd248a2f6f4f92e6344ae0892) |
@@ -114,6 +114,7 @@ sequenceDiagram
 | What happens | What the contract does |
 |---|---|
 | Maria's email and passkey | Locks the money for Joanne until a deadline Maria picks (90 days at most) |
+| Joanne needs longer | Maria can move the deadline later with her passkey, until it passes. Never earlier |
 | Nothing arrives by the deadline | The money goes back to Maria |
 | Joanne replies in time | Maria has 7 days to look (2 minutes in practice mode) |
 | Maria approves | Joanne is paid at once |
@@ -150,10 +151,10 @@ Before that: an audit, a public ceremony for the proving keys, and an agreement 
 `contracts/inbux.wasm` is the exact file that runs on Stellar. Its SHA-256 is the one the explorer shows for both contracts:
 
 ```
-baafafa7024843b8ba86251762e72544ee1d5c91335cfe2245c5cb77735ef481
+c41c61a8f1c903c511ed806dfa4b913f4250bc5a249abda8af6ffca6684bc1e6
 ```
 
-You can build it yourself with `stellar contract build` (Stellar CLI 30.0.1, Rust 1.100.1). Your file will have another SHA-256, because Rust writes the path of its own folder into it.
+You can build it yourself with `stellar contract build` (Stellar CLI 30.0.1, Rust 1.100.1). Your file will have another SHA-256, because Rust writes paths of the computer it runs on into it.
 
 ## What it does not do yet
 

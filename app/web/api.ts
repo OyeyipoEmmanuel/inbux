@@ -12,6 +12,9 @@ export class Refusal extends Error {
   }
 }
 
+/** So that our emails tell this person's own time. */
+export const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 export const get = <T = any>(path: string): Promise<T> => ask(path);
 export const post = <T = any>(path: string, body: object = {}): Promise<T> =>
   ask(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });

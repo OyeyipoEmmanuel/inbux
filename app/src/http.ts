@@ -52,6 +52,15 @@ function asked(text: string): [string, number] {
   } catch {}
   throw new Problem("That is not an email.");
 }
+/** The visitor's time zone, if their browser named a real one. */
+function zone(b: Body): string | null {
+  if (typeof b.zone !== "string" || !/^[A-Za-z][\w+/-]{1,63}$/.test(b.zone)) return null;
+  try {
+    return new Intl.DateTimeFormat("en", { timeZone: b.zone }) && b.zone;
+  } catch {
+    return null;
+  }
+}
 const signed = (b: Body) => ({
   authenticatorData: bytes(b.authenticatorData, 37, 1024),
   clientData: bytes(b.clientData, 1, 1024),
@@ -121,7 +130,7 @@ function api(world: World, origin: string, cookie: string) {
         const b = await body(req);
         const passkey = bytes(b.passkey, 65);
         const open = accountCommand("open", passkey);
-        store.addPasskey(open.slice(-32), passkey, bytes(b.credential, 1, 1023).toString("base64url"));
+        store.addPasskey(open.slice(-32), passkey, bytes(b.credential, 1, 1023).toString("base64url"), zone(b));
         return { open, recover: accountCommand("recover", passkey) };
       }
       case "GET passkeys/:id": {
@@ -141,6 +150,8 @@ function api(world: World, origin: string, cookie: string) {
         if (!known || !passkey) throw new Problem("That passkey does not control an account yet.");
         if (!sessions.check(passkey, signed(b))) throw new Problem("That did not work. Please try again.");
         if (!(await service.controls(known.address, passkey))) throw new Problem("That passkey does not control an account.");
+        const here = zone(b);
+        if (here) store.moveTo(known.code, here);
         setCookie(res, sessions.start(known.code), 24 * 60 * 60);
         return { address: known.address };
       }
@@ -176,16 +187,22 @@ function api(world: World, origin: string, cookie: string) {
         return service.view(id!, reader());
       case "POST requests/:id/approve":
         return body(req).then((b) => service.approve(id!, approval(b), b.time));
+      case "POST plans": {
+        const { subject, until } = await body(req);
+        return service.plan(me(), subject, until);
+      }
       case "GET deals/:id":
         return service.dealView(id!, reader());
       case "GET deals/:id/release":
       case "GET deals/:id/object":
       case "GET deals/:id/refund":
+      case "GET deals/:id/more_time":
         return service.stepView(id!, verb as Step);
       case "POST deals/:id/release":
       case "POST deals/:id/object":
       case "POST deals/:id/refund":
-        return service.step(id!, verb as Step, approval(await body(req)));
+      case "POST deals/:id/more_time":
+        return body(req).then((b) => service.step(id!, verb as Step, approval(b), b.until));
       case "POST requests/:id/cheat": {
         const { how } = await body(req);
         if (!CHEATS.includes(how as string)) throw new Problem("Unknown kind of cheating.");

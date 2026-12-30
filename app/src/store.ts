@@ -68,7 +68,7 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec(`
       PRAGMA journal_mode = WAL;
-      CREATE TABLE IF NOT EXISTS passkeys (code TEXT PRIMARY KEY, passkey BLOB NOT NULL, credential TEXT NOT NULL, address TEXT, funded INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS passkeys (code TEXT PRIMARY KEY, passkey BLOB NOT NULL, credential TEXT NOT NULL, address TEXT, funded INTEGER NOT NULL DEFAULT 0, zone TEXT);
       CREATE TABLE IF NOT EXISTS requests (
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL, digest TEXT NOT NULL UNIQUE, sender TEXT NOT NULL,
         recipient TEXT, amount TEXT, units TEXT, subject TEXT NOT NULL, message_id TEXT NOT NULL, signed BLOB NOT NULL,
@@ -82,10 +82,13 @@ export class Store {
         id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, sender TEXT NOT NULL, recipient TEXT NOT NULL, units TEXT NOT NULL, subject TEXT NOT NULL,
         terms TEXT NOT NULL, thread TEXT NOT NULL, stage INTEGER NOT NULL, until INTEGER NOT NULL, history TEXT NOT NULL, hinted INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS by_thread ON deals (thread);
+      CREATE TABLE IF NOT EXISTS plans (sender TEXT NOT NULL, subject TEXT NOT NULL, until INTEGER NOT NULL, PRIMARY KEY (sender, subject));
     `);
-    // A database from before deals.
-    const columns = this.db.prepare("SELECT name FROM pragma_table_info('requests')").all().map((c) => c.name);
-    if (!columns.includes("deal")) this.db.exec("ALTER TABLE requests ADD COLUMN deal TEXT");
+    // A database from before deals, or from before time zones.
+    for (const [table, column] of [["requests", "deal"], ["passkeys", "zone"]] as const) {
+      const known = this.db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column);
+      if (!known) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+    }
   }
 
   /** False if this email was seen before. */
@@ -157,10 +160,18 @@ export class Store {
   replyTo(deal: string) {
     return this.db.prepare("SELECT * FROM requests WHERE deal = ? ORDER BY rowid DESC LIMIT 1").get(deal) as unknown as Request | undefined;
   }
-  /** Moves a deal on. False if it was there already, so that people hear of it once. */
+  /** Moves a deal on, or its deadline. False if it was there already, so that people hear of it once. */
   moveDeal(id: string, stage: number, until: number, tx: string | null): boolean {
-    const sql = "UPDATE deals SET stage = ?, until = ?, history = json_insert(history, '$[#]', json_array(?, ?, ?)) WHERE id = ? AND stage != ?";
-    return this.db.prepare(sql).run(stage, until, stage, Date.now(), tx, id, stage).changes === 1;
+    const sql = "UPDATE deals SET stage = ?, until = ?, history = json_insert(history, '$[#]', json_array(?, ?, ?)) WHERE id = ? AND (stage != ? OR until != ?)";
+    return this.db.prepare(sql).run(stage, until, stage, Date.now(), tx, id, stage, until).changes === 1;
+  }
+  /** Remembers the deadline that the payer picked while writing the email. */
+  plan(sender: string, subject: string, until: number) {
+    this.db.prepare("INSERT OR REPLACE INTO plans (sender, subject, until) VALUES (?, ?, ?)").run(sender, subject, until);
+  }
+  /** Nothing once it has passed. */
+  planned(sender: string, subject: string) {
+    return (this.db.prepare("SELECT until FROM plans WHERE sender = ? AND subject = ? AND until > unixepoch()").get(sender, subject) as { until: number } | undefined)?.until ?? null;
   }
   /** True the first time. */
   hint(id: string): boolean {
@@ -182,8 +193,16 @@ export class Store {
     return (this.db.prepare("SELECT count(*) n FROM requests WHERE sender = ? AND time > ?").get(sender, time) as any).n;
   }
 
-  addPasskey(code: string, passkey: Uint8Array, credential: string) {
-    this.db.prepare("INSERT OR IGNORE INTO passkeys (code, passkey, credential) VALUES (?, ?, ?)").run(code, passkey, credential);
+  addPasskey(code: string, passkey: Uint8Array, credential: string, zone: string | null = null) {
+    this.db.prepare("INSERT OR IGNORE INTO passkeys (code, passkey, credential, zone) VALUES (?, ?, ?, ?)").run(code, passkey, credential, zone);
+  }
+  /** Where the owner of a passkey was last seen, so that emails tell their time. */
+  moveTo(code: string, zone: string) {
+    this.db.prepare("UPDATE passkeys SET zone = ? WHERE code = ?").run(zone, code);
+  }
+  zoneOf(address: string) {
+    const sql = "SELECT zone FROM passkeys WHERE address = ? AND zone IS NOT NULL ORDER BY rowid DESC LIMIT 1";
+    return (this.db.prepare(sql).get(address) as { zone: string } | undefined)?.zone;
   }
   /** The first to use a credential owns it: others can see its name and register it too. */
   passkeyOf(credential: string) {

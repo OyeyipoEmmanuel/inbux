@@ -35,6 +35,7 @@ const CHEATS = [
 const QUESTIONS = [
   ["Is this real money?", "Not yet. Inbux runs on Stellar’s test network, with test dollars. Every new account gets $50 to try it."],
   ["What if we disagree about the work?", "Object within 7 days and the money stays locked until you pay or the other person gives it back. The contract can see that a reply came, not whether the work is good."],
+  ["Can I change a deadline later?", "Yes. Until it passes, you can give the other person more time with your fingerprint. You can never give them less."],
   ["Can Inbux read my inbox?", "No. We only see the emails you send to us, and we never ask for your Gmail password."],
   ["What if they never open an account?", "The money waits for them. Until they open one, you can take it back."],
   ["What if someone gets into my Gmail?", "They still need your fingerprint or face to pay anyone. If they ask for a new passkey, it takes 7 days. We warn you, and your current passkey can cancel it."],

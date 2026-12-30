@@ -50,6 +50,7 @@ test("strange bodies are refused", async () => {
 });
 test("an account needs a sign-in", async () => {
   for (const path of ["account", "activity", "recovery", "gifts/1"]) assert.equal(await status(`GET /api/${path}`), 401, path);
+  assert.equal((await call("plans", "{}")).status, 401);
 });
 test("a full line says so instead of making people wait", async () => {
   queue.queue = 6;

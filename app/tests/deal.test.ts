@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { saysDone, typed } from "../src/body.ts";
 import { bodyHash, readMail } from "../src/dkim.ts";
 import type { Letter } from "../src/letters.ts";
-import { Service } from "../src/service.ts";
+import { date, Service } from "../src/service.ts";
 import { SimulatedGmail } from "../src/simulated.ts";
 import { STAGE, Store, type Deal } from "../src/store.ts";
 
@@ -54,8 +54,9 @@ function world() {
   const inbux = {
     deployment: { delay: 7 * 86_400, passphrase: "p", contract: "c", site: "s" },
     read: async (what: string, { id }: any) => (what === "deal" ? { ...chain } : what === "account" && accounts.has(Buffer.from(id).toString()) ? { balance: 10n ** 12n } : undefined),
-    call: async (name: string) => {
+    call: async (name: string, args: any) => {
       calls.push(name);
+      if (name === "more_time") chain.until = Number(args.until);
       if (name === "deliver") Object.assign(chain, { stage: 1, until: chain.until + 7 * 86_400 });
       if (name === "release" || name === "settle") Object.assign(chain, { stage: 3, until: 0 });
       return { hash: `tx-${name}`, value: 7n };
@@ -144,4 +145,49 @@ test("a deal's page tells strangers nothing about passkeys", async () => {
   const view = service.dealView(d.id)!;
   assert.deepEqual([view.role, service.dealView(d.id, maria)!.role, service.dealView(d.id, joanne)!.role], [null, "payer", "worker"]);
   assert.ok(!("credentials" in view));
+});
+test("the payer gives more time, only later, and both hear of it once", async () => {
+  const { store, letters, calls, service, d } = await deal();
+  letters.length = 0;
+  for (const until of [undefined, "9", d.until, d.until - 60, d.until + 0.5]) await assert.rejects(service.step(d.id, "more_time", approval, until), /later deadline/);
+  await assert.rejects(service.step(d.id, "more_time", approval, d.until + 91 * 86_400), /within 90 days/);
+  await service.step(d.id, "more_time", approval, d.until + 86_400);
+  assert.deepEqual([calls, store.deal(d.id)!.until, stage(store, d)], [["hold", "more_time"], d.until + 86_400, STAGE.working]);
+  assert.deepEqual(letters.map((l) => [l.to, l.parts.title]), [[maria, `${joanne} has more time`], [joanne, "You have more time"]]);
+  await service.settle();
+  assert.equal(letters.length, 2);
+  store.moveDeal(d.id, 1, d.until, null);
+  await assert.rejects(service.step(d.id, "more_time", approval, d.until + 2 * 86_400), /has passed/);
+});
+test("emails tell each person's own time", async () => {
+  // 11:05 in London is 12:05 in Lagos and 06:05 in New York.
+  const time = Date.UTC(2026, 11, 30, 11, 5) / 1000;
+  assert.deepEqual([date(time), date(time, "Africa/Lagos"), date(time, "America/New_York")],
+    ["30 Dec 2026, 11:05 (UTC)", "30 Dec 2026, 12:05 (Lagos time)", "30 Dec 2026, 06:05 (New York time)"]);
+  const { store, letters, service, d } = await deal();
+  const last = () => letters.slice(-2).map((l) => /\((.+? time|UTC)\)/.exec(l.text)?.[1]);
+  assert.deepEqual(last(), ["UTC", "UTC"]);
+  store.addPasskey("m", Buffer.from("m"), "cm", "Africa/Lagos");
+  store.link("m", maria);
+  await service.step(d.id, "more_time", approval, d.until + 60);
+  // Joanne has no account, so she gets Maria's time, by name.
+  assert.deepEqual(last(), ["Lagos time", "Lagos time"]);
+  store.addPasskey("j", Buffer.from("j"), "cj");
+  store.link("j", joanne);
+  store.moveTo("j", "Asia/Tokyo");
+  await service.step(d.id, "more_time", approval, d.until + 120);
+  assert.deepEqual(last(), ["Lagos time", "Tokyo time"]);
+});
+test("the deadline picked with the email waits at the approval", async () => {
+  const { service, letters } = world();
+  const subject = `Hold $200 for ${joanne}: Logo`;
+  const until = Math.floor(Date.now() / 1000) + 7200;
+  for (const [s, u] of [["Send $5 to a@gmail.com", until], [5, until], [subject, 5], [subject, "x"], [subject, until + 91 * 86_400]]) assert.throws(() => service.plan(maria, s, u));
+  service.plan(maria, subject, until);
+  // Somebody else's plan for the same words does not count.
+  service.plan(joanne, subject, until + 60);
+  await service.receive(gmail.send(maria, subject).raw);
+  const [r] = service.activity(maria).activity;
+  assert.deepEqual([r!.deadline, service.view(r!.id)!.deadline], [until, until]);
+  assert.match(letters[0]!.text, /They have until/);
 });

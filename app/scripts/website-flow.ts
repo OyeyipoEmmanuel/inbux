@@ -167,19 +167,24 @@ try {
     await page.getByLabel("Dollars").fill("40");
     await page.getByLabel("What for").fill("Logo design");
     await page.waitForFunction(() => document.querySelector<HTMLInputElement>("[name=to]")!.value.startsWith("joanne"));
+    const deadline = page.getByLabel("Deadline");
+    const local = (ms: number) => page.evaluate((t) => new Date(t - new Date(t).getTimezoneOffset() * 60_000).toISOString().slice(0, 16), ms);
+    await deadline.fill(await local(Date.now() - 3_600_000));
+    await button("Put it in the mailbox").click();
+    await page.getByText("Pick a deadline that is still ahead.").waitFor();
+    const due = new Date(Date.now() + 3 * 86_400_000).setSeconds(0, 0);
+    await deadline.fill(await local(due));
     await done("a deal, ready to write", "20-deal-form");
     await button("Put it in the mailbox").click();
     assert.match(await page.getByLabel("Subject").inputValue(), /^Hold \$40 for joanne[0-9a-f]+@gmail\.com: Logo design$/);
     await send();
     await heading("Approve $40");
-    const deadline = page.getByLabel("Deadline");
-    const local = (ms: number) => page.evaluate((t) => new Date(t - new Date(t).getTimezoneOffset() * 60_000).toISOString().slice(0, 16), ms);
-    await deadline.fill(await local(Date.now() - 3_600_000));
-    await button("Approve with my passkey").click();
-    await page.getByText("Pick a deadline that is still ahead.").waitFor();
-    const due = new Date(Date.now() + 3 * 86_400_000).setSeconds(0, 0);
-    await deadline.fill(await local(due));
-    await done("ready to approve, with a deadline of our own", "21-deal-approve");
+    // The deadline came along, also to a page that never saw the form.
+    assert.equal(await deadline.inputValue(), await local(due));
+    await page.reload();
+    await heading("Approve $40");
+    assert.equal(await deadline.inputValue(), await local(due));
+    await done("ready to approve, with the deadline from the form", "21-deal-approve");
     await button("Approve with my passkey").click();
     await heading("$40 is held for joanne");
     await heading(`Balance $${before - 40}`);
@@ -190,6 +195,19 @@ try {
     const day = await page.evaluate((t) => new Date(t).toLocaleString("en-GB", { day: "numeric", month: "short" }), due);
     await page.locator(".lines").getByText(day).waitFor();
     await done("the deal's page", "23-deal");
+
+    await button("Give more time").click();
+    const later = due + 2 * 86_400_000;
+    await page.getByLabel("New deadline").fill(await local(due - 86_400_000));
+    await button("Approve the new deadline").click();
+    await page.getByText("Pick a later deadline than the one you have.").waitFor();
+    await page.getByLabel("New deadline").fill(await local(later));
+    await done("asking for more time", "23-deal-more");
+    await button("Approve the new deadline").click();
+    await page.getByText("More time given").waitFor();
+    const newDay = await page.evaluate((t) => new Date(t).toLocaleString("en-GB", { day: "numeric", month: "short" }), later);
+    await page.locator(".lines").getByText(newDay).waitFor();
+    await done(`more time given: ${await page.getByRole("link", { name: "See the transaction" }).last().getAttribute("href")}`, "23-deal-later");
 
     for (const [name, reason, shot] of [
       ["Reply as a stranger", "not from the person the money is held for", "24-deal-stranger"],

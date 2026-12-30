@@ -1,7 +1,7 @@
 import { box, get, link, post, practice, Refusal } from "../api.ts";
 import { go, type Page } from "../app.ts";
 import { compose, otherWay, waiting, type More } from "../compose.ts";
-import { deadline, held, place as stageOf, short, type Deal } from "../deals.ts";
+import { again, deadline, held, place as stageOf, short, type Deal } from "../deals.ts";
 import { journey, type View } from "../journey.ts";
 import { approve, fromHex, type ToApprove } from "../passkey.ts";
 import { tell } from "../share.ts";
@@ -19,6 +19,8 @@ interface Payment {
   ready: boolean;
   returned: boolean;
   error: string | null;
+  /** The deadline picked while writing the email, in seconds. */
+  deadline: number | null;
 }
 /** The part that changes while the owner watches. */
 interface Live {
@@ -39,6 +41,8 @@ interface Asked {
   more?: More | undefined;
   write: () => void;
   since: number;
+  /** The deadline that was picked for it. */
+  until: number | null;
   /** It came, but from an address without an account. */
   stray?: boolean;
 }
@@ -102,6 +106,7 @@ function follower(address: string, from: string, usual: number, close: () => voi
   const quiet = (label: string, onclick: (e: Event) => void) => h("button", { type: "button", class: "quiet", onclick }, label);
 
   const due = deadline(usual);
+  let dueFor = "";
 
   const approveNow = (r: Payment) => action("Approve with my passkey", "Waiting for you…", async () => {
     // Fresh, because the approval's time limit starts at the server's clock.
@@ -145,6 +150,10 @@ function follower(address: string, from: string, usual: number, close: () => voi
     if (expired(r)) return { state: "bad", title: "This request has expired", text: "No money was moved.", end: () => quiet("Try again", close) };
     if (moving(r)) return sending(r);
     if (!r.ready) return { state: "busy", title: "We got your email", text: `Getting ${r.amount} ${r.kind === "hold" ? "for" : "to"} ${r.who} ready. The private proof takes about 20 seconds.`, steps, over: 1 };
+    if (r.kind === "hold" && dueFor !== r.id) {
+      dueFor = r.id;
+      due.reset(asked?.until ?? r.deadline);
+    }
     return {
       state: "you", title: `Approve ${r.amount}`, text: [`${r.kind === "hold" ? "For" : "To"} ${r.who}. Nothing moves until you approve.`, r.error && ` ${r.error}`].filter(Boolean).join(""), steps, over: 2,
       end: () => h("div", { class: "stack tight" }, r.kind === "hold" && due.node, approveNow(r), h("div", {}, quiet("Not now", close))),
@@ -162,7 +171,8 @@ export const account: Page = async ({ config, page, redraw }) => {
     before = undefined;
     return h("section", { class: "card door" }, icons.logo(),
       h("h1", {}, "Sign in to Inbux"), h("p", { class: "soft" }, "Use the passkey you made on this device."), signInButton("Sign in", ""),
-      h("p", { class: "door-end" }, h("a", { href: link("/open") }, "Open an account"), h("a", { href: link("/recover") }, "I lost my passkey")));
+      h("p", {}, "Don’t have an account yet? ", h("a", { href: link("/open") }, "Open one")),
+      h("p", { class: "door-end" }, h("a", { href: link("/recover") }, "I lost my passkey")));
   }
   let a = first;
 
@@ -176,13 +186,16 @@ export const account: Page = async ({ config, page, redraw }) => {
   let deal = false;
   const terms = h("input", { name: "terms", autocomplete: "off", maxlength: "60", placeholder: "Logo design", "aria-label": "What for" });
   const what = h("div", { class: "ask-to", hidden: true }, h("span", { "aria-hidden": "true" }, "For"), terms);
+  const due = deadline(config.deadline);
+  const by = h("div", { class: "ask-to", hidden: true }, h("span", { "aria-hidden": "true" }, "Due"), due.input);
   const hint = h("p", { class: "small soft" });
   const modes = ([["Send now", false], ["Pay when it’s done", true]] as const).map(([label, value]) =>
     h("button", { type: "button", onclick: () => choose(value) }, label));
   const choose = (value: boolean) => {
     deal = value;
     modes.forEach((b, i) => b.setAttribute("aria-pressed", String(!!i === deal)));
-    what.hidden = !deal;
+    what.hidden = by.hidden = !deal;
+    due.fresh();
     error.textContent = "";
     hint.textContent = deal
       ? `The money is locked on Stellar. They are paid when they reply that it is done and you agree. If they miss the deadline, it comes back.`
@@ -202,25 +215,39 @@ export const account: Page = async ({ config, page, redraw }) => {
       : mailbox(who) === mailbox(a.address) ? "That is your own address."
       : deal && !why ? "Say what the money is for."
       : deal && !/^[\x20-\x7e]*$/.test(why) ? "Use plain letters for what it is for." : "";
+    let until: number | null = null;
+    try {
+      if (deal && !error.textContent) until = due.until();
+    } catch (e) {
+      error.textContent = (e as Error).message;
+    }
     if (error.textContent) return;
     const subject = deal ? `Hold $${n} for ${who}: ${why}` : `Send $${n} to ${who}`;
     const more = deal ? { cc: who, body: `I am putting $${n} aside for this. Inbux locks it on Stellar and writes to you in this conversation.` } : undefined;
     const write = () => {
-      following = { asked: { subject, more, write, since: Date.now() }, seen: new Set(a.activity.map((r) => r.id)) };
+      following = { asked: { subject, more, write, until, since: Date.now() }, seen: new Set(a.activity.map((r) => r.id)) };
+      // Kept for the approval, which may happen on another device. It still asks if this gets lost.
+      if (until) post("/plans", { subject, until }).catch(() => {});
       compose(config.address, subject, a.address, more);
       follow();
     };
     write();
   };
-  const form = h("form", { class: "card ask", onsubmit: submit, oninput: () => { error.textContent = ""; } },
+  const form = h("form", { class: "card ask", novalidate: true, onsubmit: submit, oninput: () => { error.textContent = ""; } },
     h("h2", { class: "unseen" }, "Send money"),
     h("div", { class: "modes", role: "group", "aria-label": "When to pay" }, modes),
     h("div", { class: "ask-amount" }, h("span", { "aria-hidden": "true" }, "$"), amount),
     h("div", { class: "chips", role: "group", "aria-label": "Amounts" }, ["10", "20", "50", "100"].map(pick)),
-    h("div", { class: "ask-to" }, h("span", { "aria-hidden": "true" }, "To"), to), what, people, error,
+    h("div", { class: "ask-to" }, h("span", { "aria-hidden": "true" }, "To"), to), what, by, people, error,
     h("button", { type: "submit", class: "wide" }, practice() ? "Put it in the mailbox" : "Write it in Gmail", icons.arrow()),
     hint);
-  choose(false);
+  const old = again.take();
+  if (old) {
+    amount.value = old.amount.replace(/[$,]/g, "");
+    to.value = old.to;
+    terms.value = old.terms;
+  }
+  choose(!!old);
 
   let following: { id?: string; asked?: Asked; seen: Set<string> } | undefined;
   const closed = new Set<string>();
@@ -230,6 +257,7 @@ export const account: Page = async ({ config, page, redraw }) => {
     amount.value = "";
     to.value = "";
     terms.value = "";
+    due.reset();
     follow();
   };
   const progress = follower(config.address, a.address, config.deadline, close, () => look());

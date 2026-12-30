@@ -1,7 +1,7 @@
 /** One deal: what was agreed by email, where it is now, and what the reader can do. */
 import { box, get, link, post, practice, Refusal } from "../api.ts";
-import type { Page } from "../app.ts";
-import { day, short as name, span } from "../deals.ts";
+import { go, type Page } from "../app.ts";
+import { again, day, deadline, moved, short as name, span } from "../deals.ts";
 import { mark, type State } from "../journey.ts";
 import { approve, type ToApprove } from "../passkey.ts";
 import { action, explorer, face, h, icons, lines, repeat, sum } from "../ui.ts";
@@ -40,7 +40,7 @@ function thread(d: View) {
       : mail(d.to, "", d.reading ? "The reply is here. We are making the private proof, about 20 seconds." : d.stage === 0 ? "No reply that says “Done” yet" : "Did not deliver", "faint"));
 }
 
-export const deal: Page = ({ page, id }) => {
+export const deal: Page = ({ config, page, id }) => {
   const root = h("div", { class: "stack narrow" }, h("p", { role: "status" }, "Loading…"));
   const top = mark("busy");
   const result = h("div", { class: "result stack tight", "aria-live": "polite" });
@@ -55,6 +55,26 @@ export const deal: Page = ({ page, id }) => {
       await post(`/deals/${id}/${what}`, await approve(view, what, number));
       await look();
     }, style);
+  /** Asks for a later deadline. */
+  const later = deadline(Math.min(config.deadline, 86_400), "New deadline");
+  let asking = false;
+  const ask = (open: boolean) => () => {
+    asking = open;
+    draw();
+  };
+  const moreTime = () => h("section", { class: "card stack" }, h("h2", {}, "Give more time"), later.node,
+    h("div", { class: "row" }, action("Approve the new deadline", "Waiting for you…", async () => {
+      const until = later.until();
+      const view = await get<ToApprove & { number: string }>(`/deals/${id}/more_time`);
+      await post(`/deals/${id}/more_time`, { ...(await approve(view, "more time", moved(view.number, until))), until });
+      asking = false;
+      later.reset();
+      await look();
+    }), h("button", { type: "button", class: "quiet", onclick: ask(false) }, "Not now")));
+  const repeatDeal = () => h("button", { type: "button", onclick: () => {
+    again.keep({ amount: d.amount, to: d.to, terms: d.terms });
+    go(link("/account"));
+  } }, "Make this deal again");
   const cheat = (how: string, label: string) =>
     action(label, "Making the proof…", async () => {
       const c = await post<Cheated>(`/box/${box()}/reply`, { deal: id, how });
@@ -73,7 +93,7 @@ export const deal: Page = ({ page, id }) => {
           text: d.paused ? (mine ? "Your reply is here. Open your account, and it counts by itself." : `${worker} replied, and is opening an account to be paid.`)
             : mine ? `When the work is done, reply to our email with the word Done and attach it. If nothing arrives by ${day(d.until)}, ${payer} gets the money back.`
             : `It is locked on Stellar. If ${worker} does not deliver by ${day(d.until)}, it comes back by itself.`,
-          can: mine ? [step("refund", "Give the money back", "quiet")] : [step("release", "Pay now", "quiet")],
+          can: mine ? [step("refund", "Give the money back", "quiet")] : [!asking && d.now < d.until && h("button", { type: "button", onclick: ask(true) }, "Give more time"), step("release", "Pay now", "quiet")],
         };
       case 1:
         return mine
@@ -86,22 +106,24 @@ export const deal: Page = ({ page, id }) => {
       case 3:
         return { state: "done", title: mine ? `You have ${d.amount}` : `${d.amount} paid to ${worker}`, text: "The deal is finished." };
       default:
-        return { state: "bad", title: mine ? `${d.amount} went back to ${payer}` : `You have your ${d.amount} back`, text: "The deal has ended." };
+        return { state: "bad", title: mine ? `${d.amount} went back to ${payer}` : `You have your ${d.amount} back`, text: "The deal has ended.", can: mine ? [] : [repeatDeal()] };
     }
   };
 
   const draw = () => {
     const { state, title, text, can } = words();
+    later.comesAfter(d.until);
     top.setAttribute("data-state", state);
     const actions = can?.filter((x): x is Node => x instanceof Node) ?? [];
     root.replaceChildren(...[
       h("div", { class: "status-top" }, top, h("h1", { "aria-live": "polite" }, title)),
       h("p", { class: "soft" }, text),
       actions.length > 0 && h("div", { class: "row steps-row" }, actions),
+      asking && d.stage === 0 && d.role !== "worker" && moreTime(),
       h("section", { class: "card" }, h("h2", {}, "The agreement"), thread(d),
         lines([["Amount", h("b", {}, ...sum(d.amount))], ...(d.stage < 2 ? [[d.stage === 0 ? "Deadline" : "Paid by itself", day(d.until)] as [string, string]] : []), ["Time to object", span(d.review)]])),
-      h("section", { class: "card" }, h("h2", {}, "On Stellar"), h("ol", { class: "checks" }, d.history.map(([stage, time, tx]) =>
-        h("li", { class: "done" }, icons.done(), h("div", {}, h("b", {}, DONE[stage]!),
+      h("section", { class: "card" }, h("h2", {}, "On Stellar"), h("ol", { class: "checks" }, d.history.map(([stage, time, tx], i) =>
+        h("li", { class: "done" }, icons.done(), h("div", {}, h("b", {}, i > 0 && stage === 0 ? "More time given" : DONE[stage]!),
           tx && h("p", { class: "small" }, h("a", { href: explorer(tx), target: "_blank", rel: "noreferrer" }, "See the transaction"))),
         h("time", {}, new Date(time).toLocaleTimeString("en-GB")))))),
       practice() && d.stage === 0 && !d.reading && h("section", { class: "card stack cheats" },

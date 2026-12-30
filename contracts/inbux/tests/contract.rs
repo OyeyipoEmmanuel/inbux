@@ -391,6 +391,50 @@ fn a_missed_deadline_returns_the_money() {
 }
 
 #[test]
+fn only_the_payer_gives_more_time_and_never_less() {
+    let w = World::new();
+    w.open_with(MARIA, 200);
+    w.open(JOANNE);
+    let deal = w.hold("150", DEAL);
+    let end = w.c.deal(&deal).unwrap().until;
+    let longest = w.e.ledger().timestamp() + 90 * 24 * 60 * 60;
+    let more = |who, deal: u64, until: u64| w.approve(&passkey(who), "more time", &[deal.to_be_bytes(), until.to_be_bytes()].concat());
+
+    // Not Joanne, not another date than the approved one, not another deal, and not another step.
+    refused!(w.c.try_more_time(&deal, &(end + WEEK), &more(JOANNE, deal, end + WEEK)));
+    refused!(w.c.try_more_time(&deal, &(end + WEEK + 1), &more(MARIA, deal, end + WEEK)), WrongApproval);
+    refused!(w.c.try_more_time(&deal, &(end + WEEK), &more(MARIA, deal + 1, end + WEEK)), WrongApproval);
+    refused!(w.c.try_more_time(&deal, &(end + WEEK), &w.step(MARIA, "release", deal)), WrongApproval);
+    // Not sooner, not the same again, and not further than a new deal could go.
+    for until in [0, end - 1, end, longest + 1] {
+        refused!(w.c.try_more_time(&deal, &until, &more(MARIA, deal, until)), BadDeadline);
+    }
+
+    let approval = more(MARIA, deal, end + WEEK);
+    w.c.more_time(&deal, &(end + WEEK), &approval);
+    assert_eq!((w.c.deal(&deal).unwrap().until, w.stage(deal), w.balance(MARIA)), (end + WEEK, Stage::Working, 50 * USDC));
+    refused!(w.c.try_more_time(&deal, &(end + WEEK), &approval), BadDeadline);
+
+    // Past the first deadline the money stays, and her reply still counts.
+    w.later(WEEK + 1);
+    refused!(w.c.try_settle(&deal), TooEarly);
+    w.c.deliver(&w.reply(JOANNE, DEAL), &deal);
+    let late = end + 2 * WEEK;
+    refused!(w.c.try_more_time(&deal, &late, &more(MARIA, deal, late)), WrongStage);
+}
+
+#[test]
+fn a_deadline_that_passed_cannot_be_moved() {
+    let w = World::new();
+    w.open_with(MARIA, 200);
+    let deal = w.hold("150", DEAL);
+    w.later(WEEK + 1);
+    let until = w.e.ledger().timestamp() + WEEK;
+    let subject = [deal.to_be_bytes(), until.to_be_bytes()].concat();
+    refused!(w.c.try_more_time(&deal, &until, &w.approve(&passkey(MARIA), "more time", &subject)), WrongStage);
+}
+
+#[test]
 fn silence_pays_the_worker() {
     let w = World::new();
     w.open_with(MARIA, 200);

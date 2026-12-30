@@ -21,6 +21,8 @@ interface Request extends ToApprove {
   until: number;
   tx: string | null;
   error: string | null;
+  /** The deadline picked while writing the email, in seconds. */
+  deadline: number | null;
   ready: boolean;
   waiting: boolean;
   times: { signed: number; checked?: number; proven?: number; approved?: number; settled?: number };
@@ -119,6 +121,7 @@ export const request: Page = ({ config, page, id }) => {
   };
   const look = async (): Promise<number | null> => {
     r = await get<Request>(`/requests/${id}`);
+    if (before === undefined) due.reset(r.deadline);
     if (r.kind === "hold" && r.status === "done" && !page.aborted) {
       go(link(`/deal/${id}`));
       return null;
