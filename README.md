@@ -34,12 +34,17 @@ Making the private proof takes about 20 seconds on our small server. Once you ap
 |---|---|
 | Contract for real Gmail | [`CCHFBQFXSCXD6WQ4K4QTG4WROD7X4OTP24IYZBPV6KOOBG7I6475IQA3`](https://stellar.expert/explorer/testnet/contract/CCHFBQFXSCXD6WQ4K4QTG4WROD7X4OTP24IYZBPV6KOOBG7I6475IQA3) |
 | Contract for practice mode (same code, accepts only our stand-in's signature) | [`CA5T2XKFFSEX4BGIF4O64PIV6RGD5V3TVJSKIWVXNG5GJVB3GXYNTK5W`](https://stellar.expert/explorer/testnet/contract/CA5T2XKFFSEX4BGIF4O64PIV6RGD5V3TVJSKIWVXNG5GJVB3GXYNTK5W) |
-| An account opened by a **real Gmail message** | [`3d247cfa…1b940`](https://stellar.expert/explorer/testnet/tx/3d247cface7df361d687f523da81277ea38c5c5f239bebfb1fe9f736fd41b940) |
-| $20 paid by a **real Gmail message** and a real passkey | [`eb7b3d12…08e26`](https://stellar.expert/explorer/testnet/tx/eb7b3d123a284a9faea791864ab6a8dcf0ea8a813b1a1d806dded99c92908e26) |
-| Refused: $20 changed to $2,000 | [`333bbbfa…e0892`](https://stellar.expert/explorer/testnet/tx/333bbbfa64380040c44a7e1e2572cd972a9ca38cd248a2f6f4f92e6344ae0892) |
+| An account opened by a **real Gmail message** | [`5a7a8339…4ae82`](https://stellar.expert/explorer/testnet/tx/5a7a83397c41a5069808bd3aed0e0c7c99a65ef0bdae45ed95a73de47ef4ae82) |
+| **A real deal between two Gmail accounts:** $20 locked by email | [`5ca0066e…938e5`](https://stellar.expert/explorer/testnet/tx/5ca0066e3cbedfb388704f47c206b928876877bc5b7242e5ad1f2c295b5938e5) |
+| …the payer gives more time | [`9927839e…e84b1`](https://stellar.expert/explorer/testnet/tx/9927839edbabd09f2a63053366862af190b168747a844ab3b2af66e04bde84b1) |
+| …delivered by a **real Gmail reply** that says Done | [`7f268744…703d8`](https://stellar.expert/explorer/testnet/tx/7f268744b31c0b1d7ed066415a35a06dc5e022b28d6ba192ab556bae96f703d8) |
+| …paid with a real passkey | [`f501b56e…f0f18`](https://stellar.expert/explorer/testnet/tx/f501b56ee5a97e4b077798161ce835956e4d12f4a406d48ddf4a93a249ef0f18) |
+| Refused: a payment changed to 100 times more | [`1bcd3527…5dc03`](https://stellar.expert/explorer/testnet/tx/1bcd3527bc53d099c9b721dc052ab553876f885053e0519b279753da4925dc03) |
+| Refused: a stranger replies Done | [`b72f661b…b3fa5`](https://stellar.expert/explorer/testnet/tx/b72f661bf9fc2a1b1a8cf05f7547606f1990dcf25e450fc15f302c3c16bb3fa5) |
+| Refused: a real reply, but to another email | [`f10e0869…ef2b9`](https://stellar.expert/explorer/testnet/tx/f10e08692f1338f793b042ae2e3c738a8f97b355d8ab76ef2ff4918c4a8ef2b9) |
 | Refused: a thief inside Maria's Gmail, with their own fingerprint | [`3ce3ed7a…b6598`](https://stellar.expert/explorer/testnet/tx/3ce3ed7ac2500ca33f8ab9e803f3221b5c55eb4c49c6efdef3f744e976eb6598) |
 
-The two refusals ran on an earlier copy of the same contract, with a simulated Gmail and simulated phones. All steps of that run are in [first-payment.json](deployments/first-payment.json).
+The first three refusals ran on the practice contract above. The last one ran on an earlier copy, with a simulated Gmail and simulated phones. All steps of that run are in [first-payment.json](deployments/first-payment.json).
 
 ## How to run
 

@@ -58,6 +58,7 @@ export const deal: Page = ({ config, page, id }) => {
   /** Asks for a later deadline. */
   const later = deadline(Math.min(config.deadline, 86_400), "New deadline");
   let asking = false;
+  let given = false;
   const ask = (open: boolean) => () => {
     asking = open;
     draw();
@@ -67,8 +68,6 @@ export const deal: Page = ({ config, page, id }) => {
       const until = later.until();
       const view = await get<ToApprove & { number: string }>(`/deals/${id}/more_time`);
       await post(`/deals/${id}/more_time`, { ...(await approve(view, "more time", moved(view.number, until))), until });
-      asking = false;
-      later.reset();
       await look();
     }), h("button", { type: "button", class: "quiet", onclick: ask(false) }, "Not now")));
   const repeatDeal = () => h("button", { type: "button", onclick: () => {
@@ -92,7 +91,7 @@ export const deal: Page = ({ config, page, id }) => {
           state: d.reading ? "busy" : "you", title: mine ? `${d.amount} is held for you` : `${d.amount} is held for ${worker}`,
           text: d.paused ? (mine ? "Your reply is here. Open your account, and it counts by itself." : `${worker} replied, and is opening an account to be paid.`)
             : mine ? `When the work is done, reply to our email with the word Done and attach it. If nothing arrives by ${day(d.until)}, ${payer} gets the money back.`
-            : `It is locked on Stellar. If ${worker} does not deliver by ${day(d.until)}, it comes back by itself.`,
+            : `${given ? "The new deadline is saved. " : ""}The money is locked on Stellar. If ${worker} does not deliver by ${day(d.until)}, it comes back by itself.`,
           can: mine ? [step("refund", "Give the money back", "quiet")] : [!asking && d.now < d.until && h("button", { type: "button", onclick: ask(true) }, "Give more time"), step("release", "Pay now", "quiet")],
         };
       case 1:
@@ -134,7 +133,14 @@ export const deal: Page = ({ config, page, id }) => {
     ].filter((x): x is HTMLElement => x instanceof Node));
   };
   const look = async (): Promise<number | null> => {
+    const before = d?.until;
     d = await get<View>(`/deals/${id}`);
+    // The form closes the moment the deadline moves, so nobody approves it twice.
+    if (asking && d.until !== before) {
+      asking = false;
+      given = true;
+      later.reset();
+    }
     const now = JSON.stringify([d.stage, d.until, d.reading, d.paused, d.role, d.history]);
     // Buttons keep their own "waiting" state while nothing changes.
     if (now !== shown) draw();

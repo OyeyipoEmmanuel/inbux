@@ -205,6 +205,8 @@ try {
     await done("asking for more time", "23-deal-more");
     await button("Approve the new deadline").click();
     await page.getByText("More time given").waitFor();
+    await page.getByText("The new deadline is saved.").waitFor();
+    await page.getByLabel("New deadline").waitFor({ state: "detached", timeout: 10_000 });
     const newDay = await page.evaluate((t) => new Date(t).toLocaleString("en-GB", { day: "numeric", month: "short" }), later);
     await page.locator(".lines").getByText(newDay).waitFor();
     await done(`more time given: ${await page.getByRole("link", { name: "See the transaction" }).last().getAttribute("href")}`, "23-deal-later");
