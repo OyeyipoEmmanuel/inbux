@@ -170,9 +170,11 @@ You can build it yourself with `stellar contract build` (Stellar CLI 30.0.1, Rus
 - **You trust our website to show what you approve**, as with any web wallet.
 - **Someone who controls your Gmail can start a recovery.** You have 7 days to cancel it with your passkey, and we email you a warning.
 
-## Built on
+## Built on, and what came before
 
 [ZK Email](https://github.com/zkemail) showed that DKIM signatures can control money on a blockchain, and its [Email Wallet](https://docs.zk.email/email-wallet/) did it on Ethereum first. Inbux shares that idea and none of its code. What is different here: the contract on Stellar checks Gmail's signature directly instead of inside the proof, every payment also needs a passkey, a reply in the same conversation can complete a deal, and a rescue tool works without us.
+
+[Sendzz](https://sendzz.io) sends USDC to email addresses on Stellar and other chains, through its own app. There the email address says who to pay. In Inbux the email itself is the payment order: you write it in your own Gmail, and the contract checks it.
 
 Also: [arkworks](https://github.com/arkworks-rs), [Soroban SDK](https://github.com/stellar/rs-soroban-sdk), [stellar-sdk](https://github.com/stellar/js-stellar-sdk), [ImapFlow](https://github.com/postalsys/imapflow), [Nodemailer](https://github.com/nodemailer/nodemailer), [GSAP](https://gsap.com), and the fingerprint icon from [Lucide](https://lucide.dev).
 
