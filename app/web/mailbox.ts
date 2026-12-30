@@ -26,7 +26,7 @@ export function mailbox(address: string) {
     shown = now;
     // Joanne can answer the newest email about a deal, until she has.
     const [newest] = all.letters.filter((l) => l.to === all.friend && l.parts.button?.url.includes("/deal/"));
-    const asks = newest?.parts.title.endsWith("is held for you") ? newest : undefined;
+    const asks = /is held for you$|^You have more time$/.test(newest?.parts.title ?? "") ? newest : undefined;
     letters.replaceChildren(...all.letters.map((l) =>
       h("article", { class: "letter" },
         h("p", { class: "small soft" }, l.to === all.you ? "To you" : `To ${l.to}`),
