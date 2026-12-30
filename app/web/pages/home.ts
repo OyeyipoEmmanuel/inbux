@@ -10,6 +10,7 @@ const REASONS = [["Rent", 450, "tunde"], ["Pocket money", 15, "lucy"], ["Dinner 
 const COMPARED = [
   ["To send", "A wallet app, 12 secret words, and coins for the fees", "Your Gmail and your fingerprint"],
   ["To get paid", "Their own wallet and a 56-character address", "Their Gmail address"],
+  ["To pay for work", "Pay first and hope, or trust a middleman", "Locked until they reply “Done” and you approve"],
   ["If they are not ready", "You wait until they are", "The money waits for them, and you can take it back"],
   ["If you lose your phone", "Only the 12 words bring it back", "One email and a new passkey"],
 ] as const;

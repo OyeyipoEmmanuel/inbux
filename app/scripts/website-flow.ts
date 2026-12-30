@@ -64,10 +64,15 @@ try {
     await page.getByLabel("Gmail name").fill("ada");
     await button("Send again").click();
     await page.getByText("ada@gmail.com got $35").waitFor();
+    // The other way to pay, which locks the money first.
+    await button("Pay when it’s done").click();
+    await page.locator(".slip.out", { hasText: "logo" }).waitFor();
     await done("home page", "1-home");
 
     await phone("/", "home", /^Send money/);
     // The real-email pages, as they are once a mailbox is connected.
+    // Some computers call themselves a phone. Gmail must open on them too.
+    await devtools.send("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15" });
     await page.route("**/api/config", (r) => r.fulfill({ json: { address: "pay@inbux.app", open: true, delay: 604800, deadline: 604800, examples: {} } }));
     await page.goto(`${base}/open`);
     await page.getByLabel("Your Gmail address").fill("not an address");

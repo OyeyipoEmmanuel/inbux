@@ -61,7 +61,7 @@ export function sum(amount: string): (Node | string)[] {
 }
 
 /** Lines of a name and a value, as on a bank statement. */
-export const lines = (rows: [string, Child][]) =>
+export const lines = (rows: [Child, Child][]) =>
   h("dl", { class: "lines" }, rows.map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value))));
 
 export interface ReceiptProps {
