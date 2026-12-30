@@ -2,6 +2,8 @@
 
 **Send money from your Gmail.** Paying someone in digital dollars normally means a wallet app, 12 secret words and a 56-character address, for both people. With Inbux, Maria emails `Send $20 to joanne@gmail.com`, approves with her fingerprint, and Joanne has the money, even if she has never heard of us.
 
+**[Watch the demo](https://youtu.be/Fcg3OIcHK6Y)** (3 min 36 s): a whole deal, start to finish, and two tries at cheating it that Stellar refuses.
+
 **Try it now: [useinbux.vercel.app](https://useinbux.vercel.app)** (Stellar testnet, test dollars). No Gmail, or rather not use yours? [Practice mode](https://useinbux.vercel.app/practice) has a stand-in mailbox.
 
 ![The Inbux home page: an email that reads "Send $20 to joanne@gmail.com" and its receipt](docs/home.png)
