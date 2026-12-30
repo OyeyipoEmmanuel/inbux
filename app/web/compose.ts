@@ -2,8 +2,9 @@
 import { practice } from "./api.ts";
 import { draft } from "./mailbox.ts";
 
-const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (/mac/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-const android = /android/i.test(navigator.userAgent);
+// Asked of the browser itself: some computers carry a phone's name, from an extension or a test setting.
+const ios = CSS.supports("-webkit-touch-callout", "none");
+const android = /android/i.test(navigator.userAgent) && !/^(win|mac)/i.test(navigator.platform);
 
 /** When the person came back from Gmail. Zero while they are there, undefined before they went. */
 let back: number | undefined;
